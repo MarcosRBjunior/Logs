@@ -12,7 +12,7 @@ let container: StartedTestContainer;
 let s3: S3Client;
 
 beforeAll(async () => {
-  container = await new GenericContainer('chainguard/minio:latest')
+  container = await new GenericContainer('chainguard/minio@sha256:2ef0154c31a4a98c80a338a39776e8797c13068bcfd9313fa77b8de95584fae5')
     .withCommand(['server', '/data'])
     .withEnvironment({ MINIO_ROOT_USER: 'minioadmin', MINIO_ROOT_PASSWORD: 'minioadmin' })
     .withExposedPorts(9000)
