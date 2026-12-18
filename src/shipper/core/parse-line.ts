@@ -28,8 +28,8 @@ const POSTGRES_LEVELS: ReadonlyMap<string, string> = new Map([
 ]);
 const RESERVED_KEYS = new Set(['level', 'msg', 'message', 'time', 'timestamp', 'pid', 'hostname', 'v', 'traceId', 'trace_id']);
 const HEX_TRACE = /^[0-9a-f]{16,64}$/;
-// Plain-text heuristics. `\w*` before "error"/"exception" lets compound names such as "TypeError" match.
-const TEXT_ERROR = /\b\w*(error|exception)\b|\bfail(ed|ure)?\b/i;
+// Plain-text heuristics: FR-11 keywords anywhere in the line, so "TypeError", "3 errors", "failing" all match.
+const TEXT_ERROR = /error|exception|fail/i;
 const TEXT_WARN = /\bwarn(ing)?\b/i;
 
 export interface LineContext {

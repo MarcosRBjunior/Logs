@@ -82,6 +82,9 @@ describe('parseLine', () => {
     ['Warning: deprecated option', 'stdout', 'warn'],
     ['Server listening on 3000', 'stdout', 'info'],
     ['npm notice new version available', 'stderr', 'warn'],
+    ['3 errors found', 'stdout', 'error'],
+    ['failing over to replica', 'stdout', 'error'],
+    ['2 failures', 'stdout', 'error'],
   ] as const)('[FR-11] classifies plain text "%s" on %s as %s', (line, stream, level) => {
     expect(parseLine(line, ctx(api, stream))?.level).toBe(level);
   });
