@@ -197,6 +197,10 @@ flowchart LR
 
 ### NFR-06 — Fail-fast configuration
 - Environment variables are validated at boot. Invalid configuration aborts before the port is opened.
+  URLs must be `http`/`https`; an empty optional variable (e.g. `S3_ENDPOINT=`) counts as unset.
+- Any startup failure (invalid configuration, schema setup against Elasticsearch, binding the port) is logged as one
+  structured `fatal` entry and the process exits with status 1. On `SIGTERM`/`SIGINT` the server stops accepting requests,
+  waits for in-flight ones, then closes the Elasticsearch and S3 clients.
 
 ### NFR-07 — Payload limit
 - HTTP body of at most 5 MiB. Above that → `413 PAYLOAD_TOO_LARGE`.

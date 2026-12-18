@@ -79,15 +79,18 @@ The application is configured through environment variables, validated at startu
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `API_KEYS` | required | Comma-separated API keys, each at least 16 characters |
-| `ELASTICSEARCH_URL` | required | Elasticsearch base URL |
+| `ELASTICSEARCH_URL` | required | Elasticsearch base URL (`http` or `https`) |
 | `LOGSTASH_HOST` / `LOGSTASH_PORT` | required / `5000` | Logstash TCP input |
 | `S3_BUCKET` | required | Archive bucket |
-| `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE`, `S3_REGION` | unset, `false`, `us-east-1` | Set the endpoint and path style for MinIO |
+| `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE`, `S3_REGION` | unset, `false`, `us-east-1` | Set the endpoint and path style for MinIO; an empty `S3_ENDPOINT` counts as unset |
 | `HOT_RETENTION_DAYS` | `30` | Days of data kept in Elasticsearch |
 | `REINDEX_PURGE_TIMEOUT_MS` | `600000` | Request timeout of the reindex purge (`delete_by_query`) |
 | `HOST`, `PORT`, `LOG_LEVEL` | `0.0.0.0`, `3000`, `info` | HTTP server |
 
 Standard AWS credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) are read by the S3 client.
+
+If the configuration is invalid, or the startup cannot reach Elasticsearch or bind the port, the API logs a single
+JSON `fatal` entry (`startup failed`, with the error) and exits with status 1.
 
 ## Log shipper (FR-11)
 

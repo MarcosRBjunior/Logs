@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+const httpUrl = () => z.url({ protocol: /^https?$/ });
+/** Compose and .env files often carry `VAR=` for "not set"; treat the empty string as absent. */
+const emptyAsUnset = (value: unknown) => (value === '' ? undefined : value);
+
 const EnvSchema = z.object({
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().positive().default(3000),
@@ -8,7 +12,7 @@ const EnvSchema = z.object({
     .string()
     .transform((value) => value.split(',').map((key) => key.trim()).filter((key) => key.length > 0))
     .pipe(z.array(z.string().min(16)).min(1)),
-  ELASTICSEARCH_URL: z.string().url(),
+  ELASTICSEARCH_URL: httpUrl(),
   HOT_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
   /** HTTP timeout of the reindex purge (delete_by_query) only; a busy day can take minutes to delete. */
   REINDEX_PURGE_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
@@ -16,7 +20,7 @@ const EnvSchema = z.object({
   LOGSTASH_PORT: z.coerce.number().int().positive().default(5000),
   S3_BUCKET: z.string().min(3),
   S3_REGION: z.string().default('us-east-1'),
-  S3_ENDPOINT: z.string().url().optional(),
+  S3_ENDPOINT: z.preprocess(emptyAsUnset, httpUrl().optional()),
   S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
 });
 
