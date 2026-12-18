@@ -1,3 +1,4 @@
+import type { LogCounts, LogReadModel, SearchCriteria, SearchPage, StatsCriteria } from '../../src/application/ports/log-read-model.js';
 import type { LogEntry } from '../../src/domain/log/log-entry.js';
 import type { LogArchive } from '../../src/application/ports/log-archive.js';
 import type { LogPipeline } from '../../src/application/ports/log-pipeline.js';
@@ -62,5 +63,26 @@ export class SpyLogger implements AppLogger {
   }
   error(obj: object, msg: string): void {
     this.errors.push({ obj, msg });
+  }
+}
+
+export function emptyCounts(): LogCounts {
+  return { total: 0, byLevel: { trace: 0, debug: 0, info: 0, warn: 0, error: 0, fatal: 0 }, bySource: [], histogram: [] };
+}
+
+export class StubLogReadModel implements LogReadModel {
+  lastSearch: SearchCriteria | null = null;
+  lastCounts: StatsCriteria | null = null;
+  page: SearchPage = { items: [], nextCursor: null };
+  countsResult: LogCounts = emptyCounts();
+
+  async search(criteria: SearchCriteria): Promise<SearchPage> {
+    this.lastSearch = criteria;
+    return this.page;
+  }
+
+  async counts(criteria: StatsCriteria): Promise<LogCounts> {
+    this.lastCounts = criteria;
+    return this.countsResult;
   }
 }
