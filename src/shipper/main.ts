@@ -38,6 +38,10 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     void service
       .stop()
       .then(() => delivery.shutdown())
-      .then(() => process.exit(0));
+      .then(() => process.exit(0))
+      .catch((err: unknown) => {
+        logger.error({ err }, 'shutdown failed');
+        process.exit(1);
+      });
   });
 }
