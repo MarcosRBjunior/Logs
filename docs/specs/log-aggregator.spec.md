@@ -139,7 +139,7 @@ flowchart LR
 - Delivery: a batch is sent to `POST /v1/logs` with `x-api-key` immediately only when it is full (500 entries or the byte limit). Partial batches are sent by the 1 s timer.
   On `503` or a network error: retry with exponential backoff (1 s → 30 s), without losing the batch. On `4xx` the batch is dropped and counted in an error log.
   Individually rejected entries (`rejected[]`) are counted and logged.
-- Empty lines are ignored. The message is capped at 32768 characters in the shipper (the exact byte limit remains enforced by the API, FR-02).
+- Empty lines are ignored. The message is capped at 32768 characters in the shipper (the exact byte limit remains enforced by the API, FR-02). A line still without a newline after 32768 characters is emitted as is, so the line buffer stays bounded. When a stream ends, its last line is emitted even without a trailing newline.
 - Batches stay below 4 MiB serialized (NFR-07). While the aggregator is down, the buffer holds at most 50 000 entries, drops the oldest, and logs the count.
 - Shutdown: the shipper gives every pending batch one final delivery attempt within an 8 s deadline and logs the count of undelivered entries.
 - Resume: containers that already exist when the shipper starts are read from the shipper's start time. New containers are read from the beginning. On reconnect, reading resumes from the last second seen (lines from that second may be duplicated).

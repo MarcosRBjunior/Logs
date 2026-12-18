@@ -1,6 +1,6 @@
 import { DockerStreamDemuxer, LineSplitter, splitDockerTimestamp } from './docker-stream.js';
 import { parseLine } from './parse-line.js';
-import { SOURCE_TYPES, type ShipperEntry, type SourceRef, type SourceType } from './types.js';
+import { SOURCE_TYPES, type ShipperEntry, type SourceRef, type SourceType, type StreamName } from './types.js';
 
 export const SOURCE_LABEL = 'logs.aggregator.source';
 export const TYPE_LABEL = 'logs.aggregator.type';
@@ -88,24 +88,37 @@ export class ShipperService {
     const demuxer = new DockerStreamDemuxer();
     const splitters = { stdout: new LineSplitter(), stderr: new LineSplitter() };
 
-    const onChunk = (chunk: Buffer) => {
-      for (const frame of demuxer.push(chunk)) {
-        for (const line of splitters[frame.stream].push(frame.payload)) {
-          const { timestamp, text } = splitDockerTimestamp(line);
-          if (timestamp) this.lastSeenSeconds.set(id, Math.floor(Date.parse(timestamp) / 1000));
-          const entry = parseLine(text, { stream: frame.stream, dockerTimestamp: timestamp, source });
-          if (entry) this.deps.emit(entry);
-        }
+    const emitLines = (stream: StreamName, lines: readonly string[]) => {
+      for (const line of lines) {
+        const { timestamp, text } = splitDockerTimestamp(line);
+        if (timestamp) this.lastSeenSeconds.set(id, Math.floor(Date.parse(timestamp) / 1000));
+        const entry = parseLine(text, { stream, dockerTimestamp: timestamp, source });
+        if (entry) this.deps.emit(entry);
       }
+    };
+    const onChunk = (chunk: Buffer) => {
+      for (const frame of demuxer.push(chunk)) emitLines(frame.stream, splitters[frame.stream].push(frame.payload));
+    };
+    // A stream that ends (container exited, connection dropped) may leave a last line without a newline.
+    // After stop() the delivery is shutting down, so nothing more is emitted then.
+    const flushPartialLines = () => {
+      if (controller.signal.aborted) return;
+      emitLines('stdout', splitters.stdout.end());
+      emitLines('stderr', splitters.stderr.end());
     };
 
     this.deps.logger.info({ id, source: source.name, since }, 'following container logs');
     this.deps.docker
       .followLogs(id, since, onChunk, controller.signal)
       .then(
-        () => this.deps.logger.info({ id, source: source.name }, 'log stream ended'),
+        () => {
+          flushPartialLines();
+          this.deps.logger.info({ id, source: source.name }, 'log stream ended');
+        },
         (err: unknown) => {
-          if (!controller.signal.aborted) this.deps.logger.warn({ err, id }, 'log stream failed');
+          if (controller.signal.aborted) return;
+          flushPartialLines();
+          this.deps.logger.warn({ err, id }, 'log stream failed');
         },
       )
       .finally(() => {

@@ -1,3 +1,4 @@
+import { MAX_MESSAGE_CHARS } from './parse-line.js';
 import type { StreamName } from './types.js';
 
 export interface Frame {
@@ -27,17 +28,37 @@ export class DockerStreamDemuxer {
   }
 }
 
+/**
+ * Splits a byte stream into lines. A partial line longer than maxChars is emitted as is, so a writer that never
+ * sends a newline cannot grow the buffer without bound; parseLine caps the message at the same size anyway.
+ */
 export class LineSplitter {
   private rest = '';
-  private readonly decoder = new TextDecoder();
+  private decoder = new TextDecoder();
+
+  constructor(private readonly maxChars: number = MAX_MESSAGE_CHARS) {}
 
   push(payload: Buffer): string[] {
     const text = this.rest + this.decoder.decode(payload, { stream: true });
     const parts = text.split('\n');
     this.rest = parts.pop() ?? '';
-    return parts.map((line) => line.replace(/\r$/, '')).filter((line) => line.length > 0);
+    if (this.rest.length > this.maxChars) {
+      parts.push(this.rest);
+      this.rest = '';
+    }
+    return clean(parts);
+  }
+
+  /** Returns the trailing partial line (the stream ended without a final newline) and resets the splitter. */
+  end(): string[] {
+    const text = this.rest + this.decoder.decode();
+    this.rest = '';
+    this.decoder = new TextDecoder();
+    return clean([text]);
   }
 }
+
+const clean = (lines: readonly string[]): string[] => lines.map((line) => line.replace(/\r$/, '')).filter((line) => line.length > 0);
 
 const DOCKER_TIMESTAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2}) /;
 

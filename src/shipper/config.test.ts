@@ -43,8 +43,8 @@ describe('FR-11 delivery wiring', () => {
   });
 
   it('[FR-11] measures entries in serialized UTF-8 bytes, not characters', () => {
-    const entry = { message: 'ação' };
-    expect(entrySizeBytes(entry)).toBe(Buffer.byteLength('{"message":"ação"}'));
+    const entry = { message: 'café' };
+    expect(entrySizeBytes(entry)).toBe(Buffer.byteLength('{"message":"café"}'));
     expect(entrySizeBytes(entry)).toBeGreaterThan(JSON.stringify(entry).length);
   });
 

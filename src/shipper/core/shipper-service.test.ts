@@ -100,6 +100,18 @@ describe('ShipperService', () => {
     await service.stop();
   });
 
+  it('[FR-11] emits the trailing partial line when a log stream ends', async () => {
+    const { docker, emitted, service } = setup();
+    docker.containers = [pg];
+    await service.start();
+    docker.follows[0]?.onChunk(frame(1, '2026-12-16T12:00:02.000000000Z last words without newline'));
+    expect(emitted).toEqual([]);
+    docker.follows[0]?.end();
+    await flushMicrotasks();
+    expect(emitted).toEqual([expect.objectContaining({ message: 'last words without newline', timestamp: '2026-12-16T12:00:02.000Z' })]);
+    await service.stop();
+  });
+
   it('[FR-11] keeps running when Docker cannot list containers', async () => {
     const { docker, service } = setup();
     docker.listError = new Error('socket gone');

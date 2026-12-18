@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DockerStreamDemuxer, LineSplitter, splitDockerTimestamp } from './docker-stream.js';
+import { MAX_MESSAGE_CHARS } from './parse-line.js';
 import { frame } from './test-helpers.js';
 
 describe('DockerStreamDemuxer', () => {
@@ -29,9 +30,26 @@ describe('LineSplitter', () => {
 
   it('[FR-11] does not break multi-byte characters split across payloads', () => {
     const splitter = new LineSplitter();
-    const bytes = Buffer.from('ação\n', 'utf8');
-    expect(splitter.push(bytes.subarray(0, 2))).toEqual([]);
-    expect(splitter.push(bytes.subarray(2))).toEqual(['ação']);
+    const bytes = Buffer.from('café\n', 'utf8');
+    expect(splitter.push(bytes.subarray(0, 4))).toEqual([]); // cuts inside the two-byte "é"
+    expect(splitter.push(bytes.subarray(4))).toEqual(['café']);
+  });
+
+  it('[FR-11] force-emits a partial line once it exceeds the message cap, so memory stays bounded', () => {
+    const splitter = new LineSplitter();
+    const chunk = 'x'.repeat(MAX_MESSAGE_CHARS / 2);
+    expect(splitter.push(Buffer.from(chunk))).toEqual([]);
+    expect(splitter.push(Buffer.from(chunk))).toEqual([]);
+    const emitted = splitter.push(Buffer.from('yy'));
+    expect(emitted).toEqual([`${chunk}${chunk}yy`]);
+    expect(splitter.push(Buffer.from('tail\n'))).toEqual(['tail']);
+  });
+
+  it('[FR-11] end() returns the trailing partial line once and resets', () => {
+    const splitter = new LineSplitter();
+    expect(splitter.push(Buffer.from('done\nno newline at the end\r'))).toEqual(['done']);
+    expect(splitter.end()).toEqual(['no newline at the end']);
+    expect(splitter.end()).toEqual([]);
   });
 });
 
