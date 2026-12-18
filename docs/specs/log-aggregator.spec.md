@@ -86,7 +86,7 @@ flowchart LR
 - `timestamp`: ISO-8601. Defaults to the receive time when absent. More than 5 min in the future → rejected (`TIMESTAMP_IN_FUTURE`).
 - `source.type`: `web|database|application`. `source.name`: `^[a-z0-9][a-z0-9._-]{0,63}$`, normalized to lowercase.
 - `traceId` (optional): 16 to 64 hex characters, normalized to lowercase.
-- `attributes` (optional): object with at most 50 keys (each key at most 64 characters); values limited to `string|finite number|boolean`.
+- `attributes` (optional): object with at most 50 keys (`TOO_MANY_ATTRIBUTES`). Each key has 1 to 64 characters and is not one of the reserved names `__proto__`, `constructor`, `prototype` (`INVALID_ATTRIBUTE_KEY`). Values are limited to `string|finite number|boolean` (`INVALID_ATTRIBUTE_VALUE`).
 - Each accepted entry is assigned an `id` (UUID) and a `receivedAt`.
 
 ### FR-03 — Partial rejection
@@ -111,6 +111,7 @@ flowchart LR
 - `GET /v1/logs/stats?from&to&interval&source` → `{ total, errorRate, byLevel, bySource[], histogram[] }`.
 - `interval ∈ {1m,5m,1h,1d}`, default `1h`. At most 1440 buckets; above that → `400 INVALID_QUERY`.
 - `errorRate = (error + fatal) / total`, or `0` when `total = 0`.
+- `bySource` lists at most the 50 sources with the most logs in the window, by descending count; `total` and `byLevel` still count every source.
 
 ### FR-08 — Reindexing from the archive
 - `POST /v1/admin/reindex { "date": "YYYY-MM-DD" }` rebuilds a **closed** UTC day: it deletes from Elasticsearch every document whose `received_at` falls in `[day, day + 1)`, then rereads the day's archive partition and republishes it in batches of 500. The number of purged documents is logged; the response stays `{ republished }`.

@@ -25,8 +25,13 @@ components:
       additionalProperties: false
       required: [field, code, message]
       properties:
-        field: { type: string }
-        code: { type: string }
+        field: { type: string, description: 'Path of the offending field, e.g. `message` or `attributes.status`; empty for INVALID_ENTRY.' }
+        code:
+          type: string
+          description: >-
+            One of INVALID_ENTRY, MESSAGE_REQUIRED, INVALID_TIMESTAMP, TIMESTAMP_IN_FUTURE, INVALID_LEVEL,
+            INVALID_SOURCE_TYPE, INVALID_SOURCE_NAME, INVALID_TRACE_ID, INVALID_ATTRIBUTES, TOO_MANY_ATTRIBUTES,
+            INVALID_ATTRIBUTE_KEY, INVALID_ATTRIBUTE_VALUE.
         message: { type: string }
     RawLogInput:
       type: object
@@ -43,6 +48,11 @@ components:
         attributes:
           type: object
           maxProperties: 50
+          description: >-
+            At most 50 keys. Each key must have 1 to 64 characters and must not be one of the reserved names
+            `__proto__`, `constructor` or `prototype` (code INVALID_ATTRIBUTE_KEY). Values must be a string, a finite
+            number or a boolean (INVALID_ATTRIBUTE_VALUE). More than 50 keys → TOO_MANY_ATTRIBUTES.
+          propertyNames: { minLength: 1, maxLength: 64, not: { enum: [__proto__, constructor, prototype] } }
           additionalProperties: { type: [string, number, boolean] }
     IngestRequest:
       type: object
@@ -131,6 +141,8 @@ components:
             fatal: { type: integer }
         bySource:
           type: array
+          maxItems: 50
+          description: The 50 sources with the most logs in the window, by descending count. Other sources are not listed.
           items:
             type: object
             additionalProperties: false

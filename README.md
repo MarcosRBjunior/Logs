@@ -31,9 +31,44 @@ npm run seed:demo           # emits logs for url1, url2 and db1 once per second
 | Kibana        | http://localhost:5601   | Discover → "Logs Aggregator"                     |
 | MinIO console | http://localhost:9001   | `minioadmin` / `minioadmin`                      |
 
+Every published port is bound to `127.0.0.1`: Elasticsearch runs without security and MinIO uses default credentials, so none of them is reachable from other machines.
+
 Stop and discard all data with `docker compose down -v`.
 
 The development JVM heaps are small (Elasticsearch 512 MB, Logstash 256 MB) so the stack fits on a laptop. Raise `ES_JAVA_OPTS` and `LS_JAVA_OPTS` in `docker-compose.yml` for real workloads.
+
+## API usage
+
+Every `/v1` request needs the `x-api-key` header. With the Compose stack:
+
+```bash
+KEY=dev-key-change-me-0001
+
+# Ingest a batch (FR-01). Invalid entries are reported in rejected[]; the rest are accepted.
+curl -s -X POST http://localhost:3000/v1/logs \
+  -H "x-api-key: $KEY" -H 'content-type: application/json' \
+  -d '{"entries":[{"level":"error","message":"GET /checkout 500","source":{"type":"web","name":"url1"},"attributes":{"status":500}}]}'
+# → 202 {"accepted":1,"rejected":[],"indexing":"queued"}
+
+# Search the last hour (FR-06). from/to must be ISO-8601 with a zone.
+curl -s -G http://localhost:3000/v1/logs -H "x-api-key: $KEY" \
+  --data-urlencode 'q=checkout' --data-urlencode 'level=error,fatal' --data-urlencode 'source=url1' \
+  --data-urlencode "from=$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+# → 200 {"items":[...],"nextCursor":null}; pass nextCursor back as cursor=... for the next page
+
+# Statistics for the last 24 hours in 1-hour buckets (FR-07)
+curl -s 'http://localhost:3000/v1/logs/stats?interval=1h' -H "x-api-key: $KEY"
+
+# Rebuild a closed UTC day from the archive (FR-08). Today and future days are refused with 400.
+curl -s -X POST http://localhost:3000/v1/admin/reindex \
+  -H "x-api-key: $KEY" -H 'content-type: application/json' \
+  -d "{\"date\":\"$(date -u -d yesterday +%F)\"}"
+# → 200 {"republished":N}
+```
+
+Errors always use the body `{ "error": { "code", "message" } }`. When Elasticsearch, Logstash or the archive is down, the API answers `503` with `READ_MODEL_UNAVAILABLE`, `PIPELINE_UNAVAILABLE` or `ARCHIVE_UNAVAILABLE`.
+
+**Running the API on the host.** `.env.example` is meant for `npm run dev` against the Compose backing services. Logstash's TCP port 5000 is deliberately not published (the API is the only way in, spec §2 #6), so a host-run API cannot reach it: ingests are archived and answered with `indexing: "deferred"`, and they do not show up in search. To index them, run the API in Compose (`docker compose up -d --build app`), or reindex the day once it has closed.
 
 ## Configuration
 
@@ -53,7 +88,7 @@ Standard AWS credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) are read
 
 ## Log shipper (FR-11)
 
-The `shipper` service reads, through the Docker socket (mounted read-only), the logs of any container labeled
+The `shipper` service reads, through the Docker socket, the logs of any container labeled
 `logs.aggregator.source=<name>` (and optionally `logs.aggregator.type=web|database|application`, default `application`) and sends them to `POST /v1/logs`.
 To collect one of your own containers, label it:
 
@@ -72,10 +107,14 @@ Entries are sent in batches of up to 500 (or just under 4 MiB), at most 1 s afte
 | `BATCH_MAX_ENTRIES`, `FLUSH_INTERVAL_MS`, `MAX_PENDING` | `500`, `1000`, `50000` | Batch size (max 1000), flush interval, buffer cap |
 | `LOG_LEVEL` | `info` | Shipper's own log level |
 
+**Security.** Access to the Docker socket is root-equivalent on the host. The `:ro` flag in `docker-compose.yml` only makes the socket file read-only; it does not restrict the Docker API, so a compromised shipper could start privileged containers. In production, put a read-only Docker socket proxy in front of it, allowing only `GET /containers/json` and `GET /containers/{id}/logs`.
+
 **Known limitations**
 
 - The shipper keeps no on-disk checkpoint. After a shipper restart, logs that containers emitted while it was down are not collected, because containers that already exist are read from the shipper's start time.
 - A reconnect resumes from the last second seen, so lines from that second may be duplicated.
+- Discovery polls every 5 s. A container that starts and exits between two polls is never seen, and its logs are not collected.
+- A labeled container that was stopped when the shipper started, and is started again later, is treated as new and read from the beginning of its log. Docker keeps a container's log across restarts, so the lines from its earlier runs are sent again. (A container that restarts while the shipper keeps running resumes from the last second seen instead.)
 
 ## Real log sources (FR-12)
 
