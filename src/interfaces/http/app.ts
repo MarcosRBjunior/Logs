@@ -23,6 +23,10 @@ export function buildApp(deps: HttpDeps): FastifyInstance {
     reply.header('x-request-id', request.id);
   });
   app.setErrorHandler(errorHandler);
+  // Fastify routes an unknown method on a known path here too (404, no 405), so one handler covers both.
+  app.setNotFoundHandler((request, reply) =>
+    reply.code(404).send({ error: { code: 'NOT_FOUND', message: `route ${request.method} ${request.url} not found` } }),
+  );
 
   registerHealthRoutes(app, deps);
   // Auth is scoped by plugin encapsulation, not by URL matching (raw URLs may be percent-encoded).

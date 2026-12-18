@@ -88,6 +88,19 @@ describe('authentication and tracing', () => {
   });
 });
 
+describe('unknown routes', () => {
+  it.each([
+    ['GET', '/nope'],
+    ['DELETE', '/health/live'],
+  ] as const)('[NFR-05] answers %s %s with 404 and the contract Error body', async (method, url) => {
+    const res = await setup().app.inject({ method, url });
+    expect(res.statusCode).toBe(404);
+    assertMatchesSchema('Error', res.json());
+    expect(res.json()).toEqual({ error: { code: 'NOT_FOUND', message: expect.stringContaining(url) } });
+    expect(res.headers['x-request-id']).toBeDefined();
+  });
+});
+
 describe('POST /v1/logs', () => {
   it('[FR-01] returns 202 with a contract-compliant IngestResult', async () => {
     const { app, archive } = setup();
