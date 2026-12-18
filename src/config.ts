@@ -14,7 +14,7 @@ const EnvSchema = z.object({
     .pipe(z.array(z.string().min(16)).min(1)),
   ELASTICSEARCH_URL: httpUrl(),
   HOT_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
-  /** HTTP timeout of the reindex purge (delete_by_query) only; a busy day can take minutes to delete. */
+  /** Deadline for the reindex purge task (delete_by_query, polled); a busy day can take minutes to delete. */
   REINDEX_PURGE_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
   LOGSTASH_HOST: z.string().min(1),
   LOGSTASH_PORT: z.coerce.number().int().positive().default(5000),

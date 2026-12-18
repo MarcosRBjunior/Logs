@@ -125,8 +125,10 @@ flowchart LR
 - The purge and the republish are not atomic. If the purge succeeds and the republish fails, the day is temporarily
   incomplete in the read model (search and statistics miss some or all of its documents) until the reindex is run again;
   the archive is unchanged, so a rerun restores the whole day without duplicates.
-- The purge (`delete_by_query`, `conflicts: proceed`) gets its own request timeout, `REINDEX_PURGE_TIMEOUT_MS` (default
-  10 minutes), because deleting a busy day can take longer than the client's default 30 s.
+- The purge runs as a background `delete_by_query` task (`conflicts: proceed`, `wait_for_completion: false`) that is polled
+  until it completes, so it is not bound by the HTTP client's timeout. If it has not completed within
+  `REINDEX_PURGE_TIMEOUT_MS` (default 10 minutes), the task is cancelled and the reindex answers
+  `503 READ_MODEL_UNAVAILABLE`; a task that fails or finishes with failures answers the same, and nothing is republished.
 
 ### FR-09 — Health checks
 - `GET /health/live` → always `200`. `GET /health/ready` → `200` if ES responds, otherwise `503`. Neither requires an API key.

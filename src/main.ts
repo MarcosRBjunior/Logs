@@ -26,7 +26,7 @@ async function start(config: AppConfig, logger: Logger): Promise<void> {
   // One short-lived socket per publish: the pipeline holds nothing open, so it needs no shutdown step.
   const pipeline = new LogstashTcpPipeline({ host: config.LOGSTASH_HOST, port: config.LOGSTASH_PORT });
   const readModel = new ElasticsearchLogReadModel(elasticsearch);
-  const index = new ElasticsearchLogIndexMaintenance(elasticsearch, undefined, { purgeTimeoutMs: config.REINDEX_PURGE_TIMEOUT_MS });
+  const index = new ElasticsearchLogIndexMaintenance(elasticsearch, undefined, { purgeDeadlineMs: config.REINDEX_PURGE_TIMEOUT_MS });
 
   const app = buildApp({
     ingest: new IngestLogsHandler({ archive, pipeline, clock, ids, logger }),
