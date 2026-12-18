@@ -98,8 +98,8 @@ components:
       required: [id, timestamp, receivedAt, level, source, message, traceId, attributes, truncated]
       properties:
         id: { type: string }
-        timestamp: { type: string }
-        receivedAt: { type: string }
+        timestamp: { type: string, format: date-time }
+        receivedAt: { type: string, format: date-time }
         level: { type: string, enum: [trace, debug, info, warn, error, fatal] }
         source:
           type: object
@@ -157,7 +157,7 @@ components:
             additionalProperties: false
             required: [start, count, errors]
             properties:
-              start: { type: string }
+              start: { type: string, format: date-time }
               count: { type: integer }
               errors: { type: integer }
     Health:

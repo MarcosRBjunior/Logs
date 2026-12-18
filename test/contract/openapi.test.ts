@@ -18,6 +18,23 @@ describe('openapi contract validator', () => {
     );
   });
 
+  it('[FR-06] validates string formats, so a LogView timestamp must be an RFC 3339 date-time', () => {
+    const view = {
+      id: 'a',
+      timestamp: '2026-12-16T12:00:00.000Z',
+      receivedAt: '2026-12-16T12:00:00.000Z',
+      level: 'info',
+      source: { type: 'web', name: 'url1' },
+      message: 'm',
+      traceId: null,
+      attributes: {},
+      truncated: false,
+    };
+    expect(() => assertMatchesSchema('LogView', view)).not.toThrow();
+    expect(() => assertMatchesSchema('LogView', { ...view, timestamp: 'yesterday' })).toThrow(/must match format "date-time"/);
+    expect(() => assertMatchesSchema('LogView', { ...view, receivedAt: '2026-12-16 12:00' })).toThrow(/must match format "date-time"/);
+  });
+
   it('fails loudly for unknown schema names', () => {
     expect(() => assertMatchesSchema('Nope', {})).toThrow(/not found/);
   });
