@@ -110,7 +110,7 @@ Entries are sent in batches of up to 500 (or just under 4 MiB), at most 1 s afte
 | `AGGREGATOR_URL`, `AGGREGATOR_API_KEY` | required | API base URL and key (at least 16 characters) |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine socket |
 | `POLL_INTERVAL_MS` | `5000` | How often new labeled containers are discovered |
-| `BATCH_MAX_ENTRIES`, `FLUSH_INTERVAL_MS`, `MAX_PENDING` | `500`, `1000`, `50000` | Batch size (max 1000), flush interval, buffer cap |
+| `BATCH_MAX_ENTRIES`, `FLUSH_INTERVAL_MS`, `MAX_PENDING` | `500`, `1000`, `50000` | Batch size (max 1000), flush interval, buffer cap (counts the batch in flight; at least `BATCH_MAX_ENTRIES`) |
 | `LOG_LEVEL` | `info` | Shipper's own log level |
 
 **Security.** Access to the Docker socket is root-equivalent on the host. The `:ro` flag in `docker-compose.yml` only makes the socket file read-only; it does not restrict the Docker API, so a compromised shipper could start privileged containers. In production, put a read-only Docker socket proxy in front of it, allowing only `GET /containers/json` and `GET /containers/{id}/logs`.

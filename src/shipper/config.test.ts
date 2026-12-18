@@ -22,6 +22,17 @@ describe('loadShipperConfig', () => {
     expect(() => loadShipperConfig({ AGGREGATOR_API_KEY: 'dev-key-change-me-0001' })).toThrow(/Invalid shipper configuration/);
     expect(() => loadShipperConfig({ ...base, BATCH_MAX_ENTRIES: '1001' })).toThrow(/Invalid shipper configuration/);
   });
+
+  it('[FR-11] rejects MAX_PENDING below BATCH_MAX_ENTRIES and accepts it equal', () => {
+    expect(() => loadShipperConfig({ ...base, BATCH_MAX_ENTRIES: '500', MAX_PENDING: '499' })).toThrow(
+      /^Invalid shipper configuration: MAX_PENDING: must be at least BATCH_MAX_ENTRIES \(500\)$/,
+    );
+    expect(loadShipperConfig({ ...base, BATCH_MAX_ENTRIES: '500', MAX_PENDING: '500' }).MAX_PENDING).toBe(500);
+  });
+
+  it('[FR-11] requires an http(s) aggregator URL', () => {
+    expect(() => loadShipperConfig({ ...base, AGGREGATOR_URL: 'app:3000' })).toThrow(/^Invalid shipper configuration: AGGREGATOR_URL: /);
+  });
 });
 
 describe('FR-11 delivery wiring', () => {

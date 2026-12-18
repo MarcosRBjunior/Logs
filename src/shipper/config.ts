@@ -1,15 +1,22 @@
 import { z } from 'zod';
 
-const ShipperEnv = z.object({
-  AGGREGATOR_URL: z.string().url(),
-  AGGREGATOR_API_KEY: z.string().min(16),
-  DOCKER_SOCKET: z.string().default('/var/run/docker.sock'),
-  POLL_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
-  BATCH_MAX_ENTRIES: z.coerce.number().int().min(1).max(1000).default(500),
-  FLUSH_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
-  MAX_PENDING: z.coerce.number().int().positive().default(50_000),
-  LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
-});
+const ShipperEnv = z
+  .object({
+    AGGREGATOR_URL: z.url({ protocol: /^https?$/ }),
+    AGGREGATOR_API_KEY: z.string().min(16),
+    DOCKER_SOCKET: z.string().default('/var/run/docker.sock'),
+    POLL_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
+    BATCH_MAX_ENTRIES: z.coerce.number().int().min(1).max(1000).default(500),
+    FLUSH_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
+    MAX_PENDING: z.coerce.number().int().positive().default(50_000),
+    LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
+  })
+  // The buffer counts the batch in flight, so it must hold at least one full batch.
+  .superRefine((env, ctx) => {
+    if (env.MAX_PENDING < env.BATCH_MAX_ENTRIES) {
+      ctx.addIssue({ code: 'custom', path: ['MAX_PENDING'], message: `must be at least BATCH_MAX_ENTRIES (${env.BATCH_MAX_ENTRIES})` });
+    }
+  });
 
 export type ShipperConfig = z.output<typeof ShipperEnv>;
 

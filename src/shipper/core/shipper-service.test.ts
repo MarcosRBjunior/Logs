@@ -30,7 +30,7 @@ class FakeDocker implements DockerPort {
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 const NOW = new Date('2026-12-16T12:00:00.000Z');
 const NOW_SECONDS = Math.floor(NOW.getTime() / 1000);
-const pg = { id: 'c1', labels: { 'logs.aggregator.source': 'Livraria-DB', 'logs.aggregator.type': 'database' } };
+const pg: ContainerSummary = { id: 'c1', running: true, labels: { 'logs.aggregator.source': 'Livraria-DB', 'logs.aggregator.type': 'database' } };
 
 function setup() {
   const docker = new FakeDocker();
@@ -70,7 +70,7 @@ describe('ShipperService', () => {
     const { docker, service } = setup();
     docker.containers = [pg];
     await service.start();
-    docker.containers = [pg, { id: 'c2', labels: { 'logs.aggregator.source': 'mapp-api', 'logs.aggregator.type': 'web' } }];
+    docker.containers = [pg, { id: 'c2', running: true, labels: { 'logs.aggregator.source': 'mapp-api', 'logs.aggregator.type': 'web' } }];
     await service.poll();
     expect(docker.follows.map((f) => [f.id, f.since])).toEqual([
       ['c1', NOW_SECONDS],
@@ -81,7 +81,7 @@ describe('ShipperService', () => {
 
   it('[FR-11] does not follow the same container twice and skips containers with invalid labels', async () => {
     const { docker, service } = setup();
-    docker.containers = [pg, { id: 'bad', labels: { 'logs.aggregator.source': '!!' } }];
+    docker.containers = [pg, { id: 'bad', running: true, labels: { 'logs.aggregator.source': '!!' } }];
     await service.start();
     await service.poll();
     expect(docker.follows.map((f) => f.id)).toEqual(['c1']);
@@ -95,6 +95,52 @@ describe('ShipperService', () => {
     docker.follows[0]?.onChunk(frame(1, '2026-12-16T12:05:00.000000000Z LOG:  checkpoint\n'));
     docker.follows[0]?.end();
     await flushMicrotasks();
+    await service.poll();
+    expect(docker.follows[1]?.since).toBe(Math.floor(Date.parse('2026-12-16T12:05:00Z') / 1000));
+    await service.stop();
+  });
+
+  it('[FR-11] does not follow a stopped container, and resumes from its last seen second when it runs again', async () => {
+    const { docker, service } = setup();
+    docker.containers = [pg];
+    await service.start();
+    docker.follows[0]?.onChunk(frame(1, '2026-12-16T12:05:00.000000000Z LOG:  shutting down\n'));
+    docker.follows[0]?.end();
+    await flushMicrotasks();
+    docker.containers = [{ ...pg, running: false }];
+    await service.poll();
+    expect(docker.follows).toHaveLength(1);
+    docker.containers = [pg];
+    await service.poll();
+    expect(docker.follows[1]?.since).toBe(Math.floor(Date.parse('2026-12-16T12:05:00Z') / 1000));
+    await service.stop();
+  });
+
+  it('[FR-11] forgets the last seen second of a container once Docker no longer lists it (removed)', async () => {
+    const { docker, service } = setup();
+    docker.containers = [pg];
+    await service.start();
+    docker.follows[0]?.onChunk(frame(1, '2026-12-16T12:05:00.000000000Z LOG:  shutting down\n'));
+    docker.follows[0]?.end();
+    await flushMicrotasks();
+    docker.containers = [];
+    await service.poll();
+    docker.containers = [pg]; // only reachable in a test: Docker never reuses an id
+    await service.poll();
+    expect(docker.follows[1]?.since).toBe(0);
+    await service.stop();
+  });
+
+  it('[FR-11] keeps the last seen seconds when listing fails', async () => {
+    const { docker, service } = setup();
+    docker.containers = [pg];
+    await service.start();
+    docker.follows[0]?.onChunk(frame(1, '2026-12-16T12:05:00.000000000Z LOG:  shutting down\n'));
+    docker.follows[0]?.end();
+    await flushMicrotasks();
+    docker.listError = new Error('socket gone');
+    await service.poll();
+    docker.listError = null;
     await service.poll();
     expect(docker.follows[1]?.since).toBe(Math.floor(Date.parse('2026-12-16T12:05:00Z') / 1000));
     await service.stop();

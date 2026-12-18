@@ -85,6 +85,14 @@ describe('parseLine', () => {
     ['3 errors found', 'stdout', 'error'],
     ['failing over to replica', 'stdout', 'error'],
     ['2 failures', 'stdout', 'error'],
+    ['request errored', 'stdout', 'error'],
+    ['Job FAILED after 3 attempts', 'stdout', 'error'],
+    ['java.lang.NullPointerException at Foo.bar', 'stdout', 'error'],
+    ['unhandled exception in worker', 'stdout', 'error'],
+    ['fail: disk full', 'stdout', 'error'],
+    ['failsafe mode enabled', 'stdout', 'info'],
+    ['errorless run completed', 'stdout', 'info'],
+    ['retrying with exceptional care', 'stdout', 'info'],
   ] as const)('[FR-11] classifies plain text "%s" on %s as %s', (line, stream, level) => {
     expect(parseLine(line, ctx(api, stream))?.level).toBe(level);
   });
@@ -116,5 +124,13 @@ describe('parseLine', () => {
   it('[FR-11] applies the API key-length limit: 64 characters kept, 65 dropped', () => {
     const entry = parseLine(JSON.stringify({ level: 30, msg: 'x', ['a'.repeat(64)]: 1, ['b'.repeat(65)]: 2 }), ctx());
     expect(entry?.attributes).toEqual({ ['a'.repeat(64)]: 1 });
+  });
+
+  it('[FR-11] never splits a UTF-16 surrogate pair when capping the message', () => {
+    const line = `${'x'.repeat(MAX_MESSAGE_CHARS - 1)}😀tail`; // the emoji straddles the cap
+    const message = parseLine(line, ctx())?.message ?? '';
+    expect(message).toBe('x'.repeat(MAX_MESSAGE_CHARS - 1));
+    expect(Buffer.from(message, 'utf8').toString('utf8')).toBe(message);
+    expect(parseLine(`${'x'.repeat(MAX_MESSAGE_CHARS - 2)}😀tail`, ctx())?.message).toBe(`${'x'.repeat(MAX_MESSAGE_CHARS - 2)}😀`);
   });
 });

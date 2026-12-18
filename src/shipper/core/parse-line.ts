@@ -30,8 +30,10 @@ const POSTGRES_LEVELS: ReadonlyMap<string, string> = new Map([
 ]);
 const RESERVED_KEYS = new Set(['level', 'msg', 'message', 'time', 'timestamp', 'pid', 'hostname', 'v', 'traceId', 'trace_id']);
 const HEX_TRACE = /^[0-9a-f]{16,64}$/;
-// Plain-text heuristics: FR-11 keywords anywhere in the line, so "TypeError", "3 errors", "failing" all match.
-const TEXT_ERROR = /error|exception|fail/i;
+// Plain-text heuristics: FR-11 keywords must end a word, so "TypeError", "NullPointerException", "3 errors",
+// "failing" and "failures" match, while "errorless", "failsafe" and "exceptional" do not. No leading boundary,
+// so CamelCase class names still count.
+const TEXT_ERROR = /(?:error(?:s|ed)?|exceptions?|fail(?:s|ed|ing|ures?)?)\b/i;
 const TEXT_WARN = /\bwarn(ing)?\b/i;
 
 export interface LineContext {
@@ -58,10 +60,18 @@ export function parseLine(text: string, ctx: LineContext): ShipperEntry | null {
     ...(timestamp ? { timestamp } : {}),
     level: parsed.level,
     source: ctx.source,
-    message: parsed.message.slice(0, MAX_MESSAGE_CHARS),
+    message: capMessage(parsed.message),
     ...(parsed.traceId ? { traceId: parsed.traceId } : {}),
     ...(parsed.attributes ? { attributes: parsed.attributes } : {}),
   };
+}
+
+/** Caps at MAX_MESSAGE_CHARS UTF-16 units without leaving half of a surrogate pair at the end. */
+function capMessage(message: string): string {
+  if (message.length <= MAX_MESSAGE_CHARS) return message;
+  const last = message.charCodeAt(MAX_MESSAGE_CHARS - 1);
+  const isHighSurrogate = last >= 0xd800 && last <= 0xdbff;
+  return message.slice(0, isHighSurrogate ? MAX_MESSAGE_CHARS - 1 : MAX_MESSAGE_CHARS);
 }
 
 function tryParseObject(line: string): Record<string, unknown> | null {

@@ -143,15 +143,19 @@ flowchart LR
   - **pino/bunyan JSON:** numeric `level` (10 trace, 20 debug, 30 info, 40 warn, 50 error, 60 fatal) or string; `msg`/`message`; `time`; `traceId`/`trace_id`; remaining primitive fields become `attributes` (at most 50).
   - **MongoDB JSON:** `s` (`D*`→debug, `I`→info, `W`→warn, `E`→error, `F`→fatal), `msg`, `t.$date`.
   - **PostgreSQL text:** `LOG:`→info, `WARNING:`→warn, `ERROR:`→error, `FATAL:`/`PANIC:`→fatal.
-  - **Other text:** `error|exception|fail` anywhere in the line (case-insensitive) → error, `warn` → warn, otherwise info. Unmarked stderr defaults to warn.
+  - **Other text:** a word ending in `error`/`errors`/`errored`, `exception`/`exceptions`, or `fail`/`fails`/`failed`/`failing`/`failure`/`failures`
+    (case-insensitive, so `TypeError` and `NullPointerException` count, `errorless` and `failsafe` do not) → error, the word `warn`/`warning` → warn,
+    otherwise info. Unmarked stderr defaults to warn.
   - In all cases, the Docker timestamp is used when the line does not carry one.
 - Delivery: a batch is sent to `POST /v1/logs` with `x-api-key` immediately only when it is full (500 entries or the byte limit). Partial batches are sent by the 1 s timer.
   On `408`, `429`, `5xx` or a network error: retry with exponential backoff (1 s → 30 s), without losing the batch. On any other `4xx` the batch is dropped and counted in an error log (it is not counted again as undelivered at shutdown).
-  Individually rejected entries (`rejected[]`) are counted and logged.
-- Empty lines are ignored. The message is capped at 32768 characters in the shipper (the exact byte limit remains enforced by the API, FR-02). A line still without a newline after 32768 characters is emitted as is, so the line buffer stays bounded. When a stream ends, its last line is emitted even without a trailing newline.
-- Batches stay below 4 MiB serialized (NFR-07). While the aggregator is down, the buffer holds at most 50 000 entries, drops the oldest, and logs the count.
+  Individually rejected entries (`rejected[]`) are counted and logged. A `202` whose body is unreadable or has no `rejected[]` counts as fully accepted.
+- Empty lines are ignored. The message is capped at 32768 characters in the shipper, never splitting a surrogate pair (the exact byte limit remains enforced by the API, FR-02). A line still without a newline after 32768 characters is emitted as is, so the line buffer stays bounded. When a stream ends, its last line is emitted even without a trailing newline.
+- Batches stay below 4 MiB serialized (NFR-07). While the aggregator is down, the buffer holds at most 50 000 entries (`MAX_PENDING`, the batch in flight
+  included; it must be at least `BATCH_MAX_ENTRIES`), drops the oldest, and logs the count.
 - Shutdown: the shipper gives every pending batch one final delivery attempt within an 8 s deadline and logs the count of undelivered entries.
 - Resume: containers that already exist when the shipper starts are read from the shipper's start time. New containers are read from the beginning. On reconnect, reading resumes from the last second seen (lines from that second may be duplicated).
+  A stopped container keeps its resume point and is not followed until it runs again; the resume point of a removed container is discarded.
 - **Known limitation:** the shipper keeps no on-disk checkpoint. Logs emitted while the shipper is down are not collected, because existing containers are read from the shipper's start time.
 
 ### FR-12 — Real log sources

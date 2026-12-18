@@ -1,14 +1,22 @@
 import { request } from 'node:http';
 import type { ContainerSummary, DockerPort } from '../core/shipper-service.js';
 
+const FOLLOWABLE_STATES: ReadonlySet<string> = new Set(['running', 'paused', 'restarting']);
+
 /** Minimal Docker Engine API client over the unix socket (no SDK). Containers must not use `tty: true`. */
 export class DockerClient implements DockerPort {
   constructor(private readonly socketPath = '/var/run/docker.sock') {}
 
+  /** all=1 also lists stopped containers, so the service can tell a stopped container from a removed one. */
   async listLabeled(label: string): Promise<ContainerSummary[]> {
     const filters = encodeURIComponent(JSON.stringify({ label: [label] }));
-    const containers = (await this.getJson(`/containers/json?filters=${filters}`)) as { Id: string; Labels?: Record<string, string> }[];
-    return containers.map((c) => ({ id: c.Id, labels: c.Labels ?? {} }));
+    const containers = (await this.getJson(`/containers/json?all=1&filters=${filters}`)) as {
+      Id: string;
+      Labels?: Record<string, string>;
+      State?: string;
+    }[];
+    // Paused and restarting containers were listed without all=1 too; their log stream can still be followed.
+    return containers.map((c) => ({ id: c.Id, labels: c.Labels ?? {}, running: FOLLOWABLE_STATES.has(c.State ?? '') }));
   }
 
   followLogs(id: string, sinceSeconds: number, onChunk: (chunk: Buffer) => void, signal: AbortSignal): Promise<void> {

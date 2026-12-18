@@ -9,9 +9,12 @@ const SOURCE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export interface ContainerSummary {
   readonly id: string;
   readonly labels: Readonly<Record<string, string>>;
+  /** False for a created, exited or dead container: it is still listed, so its resume point is kept. */
+  readonly running: boolean;
 }
 
 export interface DockerPort {
+  /** Every labeled container that exists, running or not. */
   listLabeled(label: string): Promise<ContainerSummary[]>;
   followLogs(id: string, sinceSeconds: number, onChunk: (chunk: Buffer) => void, signal: AbortSignal): Promise<void>;
 }
@@ -69,8 +72,12 @@ export class ShipperService {
       this.deps.logger.warn({ err }, 'could not list containers');
       return;
     }
+    // A container Docker no longer lists was removed: its resume point can never be used again. A stopped one stays
+    // listed and keeps it, so a restart resumes from the last second seen instead of replaying its whole log.
+    const listed = new Set(containers.map((container) => container.id));
+    for (const id of this.lastSeenSeconds.keys()) if (!listed.has(id)) this.lastSeenSeconds.delete(id);
     for (const container of containers) {
-      if (this.active.has(container.id)) continue;
+      if (!container.running || this.active.has(container.id)) continue;
       const source = toSourceRef(container.labels);
       if (!source) {
         this.deps.logger.warn({ id: container.id, labels: container.labels }, 'invalid logs.aggregator labels, container ignored');
