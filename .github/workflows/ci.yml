@@ -3,10 +3,10 @@ on:
   push: { branches: [main] }
   pull_request:
 
-# A newer push to the same branch or pull request supersedes the running workflow.
+# A newer push to the same pull request supersedes the running workflow; runs on main always finish.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least privilege: no job needs to write to the repository.
 permissions:

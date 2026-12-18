@@ -155,7 +155,7 @@ services:
     user: root # needs access to the Docker socket, whose group id differs from host to host
     # Root inside the container, but without capabilities or a writable filesystem: reading the socket only needs
     # its owner (root) permission bits, and the shipper writes nothing to disk. `no-new-privileges` is left out on
-    # purpose: on some current kernels it makes every exec in the container fail with EPERM.
+    # purpose: on at least one host (Linux 7.0) it was seen to make every exec in the container fail with EPERM.
     cap_drop: [ALL]
     read_only: true
     environment:
