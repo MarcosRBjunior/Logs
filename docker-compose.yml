@@ -47,6 +47,13 @@ services:
     ports: ['127.0.0.1:5601:5601']
     depends_on:
       elasticsearch: { condition: service_healthy }
+    healthcheck:
+      # /api/status answers before Kibana is usable; wait for the overall level to be "available".
+      test: ['CMD-SHELL', 'curl -fs http://localhost:5601/api/status | grep -q ''"overall":{"level":"available"''']
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 30
 
   minio:
     image: chainguard/minio@sha256:2ef0154c31a4a98c80a338a39776e8797c13068bcfd9313fa77b8de95584fae5
@@ -83,9 +90,12 @@ services:
 
   # Local-dev retention (NFR-03): expire after 365 days, noncurrent versions after 30.
   # The GLACIER_IR transition in infra/s3-lifecycle.json is AWS-only (MinIO needs a remote tier).
-  minio-init:
+  # `mc ilm rule add` appends a new rule on every run, and `rm --all` fails while the bucket has no lifecycle
+  # configuration. Without a shell to branch, the idempotent sequence is: add (so a configuration exists),
+  # remove all, add again. A kept volume therefore ends with exactly one rule, like a fresh one.
+  minio-init-lifecycle-seed:
     <<: *minio-client
-    command:
+    command: &lifecycle-rule
       - ilm
       - rule
       - add
@@ -98,6 +108,20 @@ services:
       - local/logs-archive
     depends_on:
       minio-init-versioning: { condition: service_completed_successfully }
+    restart: 'no'
+
+  minio-init-lifecycle-reset:
+    <<: *minio-client
+    command: ['ilm', 'rule', 'rm', '--all', '--force', 'local/logs-archive']
+    depends_on:
+      minio-init-lifecycle-seed: { condition: service_completed_successfully }
+    restart: 'no'
+
+  minio-init:
+    <<: *minio-client
+    command: *lifecycle-rule
+    depends_on:
+      minio-init-lifecycle-reset: { condition: service_completed_successfully }
     restart: 'no'
 
   app:
@@ -128,7 +152,12 @@ services:
     # SECURITY: access to the Docker socket is root-equivalent on the host. The `:ro` flag below only makes the
     # socket file read-only; it does not restrict the Docker API, which can still start privileged containers.
     # In production, put a read-only Docker socket proxy in front (allow only GET /containers/json and /containers/*/logs).
-    user: root # needs access to the Docker socket
+    user: root # needs access to the Docker socket, whose group id differs from host to host
+    # Root inside the container, but without capabilities or a writable filesystem: reading the socket only needs
+    # its owner (root) permission bits, and the shipper writes nothing to disk. `no-new-privileges` is left out on
+    # purpose: on some current kernels it makes every exec in the container fail with EPERM.
+    cap_drop: [ALL]
+    read_only: true
     environment:
       - AGGREGATOR_URL=http://app:3000
       - AGGREGATOR_API_KEY=dev-key-change-me-0001
