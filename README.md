@@ -70,6 +70,11 @@ Entries are sent in batches of up to 500 (or just under 4 MiB), at most 1 s afte
 | `BATCH_MAX_ENTRIES`, `FLUSH_INTERVAL_MS`, `MAX_PENDING` | `500`, `1000`, `50000` | Batch size (max 1000), flush interval, buffer cap |
 | `LOG_LEVEL` | `info` | Shipper's own log level |
 
+**Known limitations**
+
+- The shipper keeps no on-disk checkpoint. After a shipper restart, logs that containers emitted while it was down are not collected, because containers that already exist are read from the shipper's start time.
+- A reconnect resumes from the last second seen, so lines from that second may be duplicated.
+
 ## Retention (NFR-03)
 
 - **Hot tier**: an ILM policy (`logs-aggregator-policy`) manages the data stream in Elasticsearch.
