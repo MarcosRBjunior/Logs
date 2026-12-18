@@ -1,8 +1,10 @@
 import type { AttributeValue, ShipperEntry, SourceRef, StreamName } from './types.js';
 
 export const MAX_MESSAGE_CHARS = 32_768;
+// Same attribute rules as the API (FR-02): an entry carrying a key the API rejects would be rejected whole.
 const MAX_ATTRIBUTES = 50;
 const MAX_KEY_LENGTH = 64;
+const FORBIDDEN_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
 const PINO_LEVELS: readonly (readonly [number, string])[] = [
   [10, 'trace'],
@@ -131,7 +133,8 @@ function toIso(value: unknown): string | undefined {
 function collectAttributes(o: Record<string, unknown>): Record<string, AttributeValue> {
   const attributes: Record<string, AttributeValue> = {};
   const put = (key: string, value: unknown) => {
-    if (Object.keys(attributes).length >= MAX_ATTRIBUTES || key.length > MAX_KEY_LENGTH) return;
+    if (Object.keys(attributes).length >= MAX_ATTRIBUTES) return;
+    if (key.length === 0 || key.length > MAX_KEY_LENGTH || FORBIDDEN_ATTRIBUTE_KEYS.has(key)) return;
     if (typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
       attributes[key] = value;
     }

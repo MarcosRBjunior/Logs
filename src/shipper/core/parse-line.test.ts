@@ -105,4 +105,16 @@ describe('parseLine', () => {
     expect(Object.keys(entry?.attributes ?? {})).toHaveLength(50);
     expect(entry?.attributes).not.toHaveProperty('list');
   });
+
+  it('[FR-11] drops empty and reserved attribute keys the API would reject, keeping the rest of the entry', () => {
+    const line = '{"level":30,"msg":"x","":1,"__proto__":"p","constructor":"c","prototype":"t","nested":{"":2},"ok":true}';
+    const entry = parseLine(line, ctx());
+    expect(entry?.attributes).toEqual({ 'nested.': 2, ok: true });
+    expect(Object.keys(entry?.attributes ?? {})).not.toContain('__proto__');
+  });
+
+  it('[FR-11] applies the API key-length limit: 64 characters kept, 65 dropped', () => {
+    const entry = parseLine(JSON.stringify({ level: 30, msg: 'x', ['a'.repeat(64)]: 1, ['b'.repeat(65)]: 2 }), ctx());
+    expect(entry?.attributes).toEqual({ ['a'.repeat(64)]: 1 });
+  });
 });
