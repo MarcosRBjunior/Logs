@@ -62,4 +62,92 @@ describe('Batcher', () => {
     await expect(batcher.close()).resolves.toBeUndefined();
     expect(errors).toEqual([['a']]);
   });
+
+  it('[FR-11] keeps draining when onError itself throws, without an unhandled rejection', async () => {
+    const sent: string[][] = [];
+    let calls = 0;
+    const batcher = new Batcher<string>({
+      maxEntries: 1,
+      maxBytes: 1_000,
+      maxPending: 100,
+      flushIntervalMs: 1_000,
+      sizeOf: (item) => item.length,
+      send: async (batch) => {
+        calls += 1;
+        if (calls === 1) throw new Error('refused');
+        sent.push(batch);
+      },
+      onError: () => {
+        throw new Error('logger exploded');
+      },
+      onDrop: () => {},
+    });
+    batcher.add('a'); // eager send through the fire-and-forget path
+    batcher.add('b');
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(batcher.close()).resolves.toBeUndefined();
+    expect(sent).toEqual([['b']]);
+  });
+
+  it('[FR-11] counts the in-flight batch toward maxPending', async () => {
+    let release: () => void = () => {};
+    const sent: string[][] = [];
+    const dropped: number[] = [];
+    const batcher = new Batcher<string>({
+      maxEntries: 2,
+      maxBytes: 1_000,
+      maxPending: 3,
+      flushIntervalMs: 1_000,
+      sizeOf: (item) => item.length,
+      send: (batch) =>
+        new Promise<void>((resolve) => {
+          sent.push(batch);
+          release = resolve;
+        }),
+      onError: () => {},
+      onDrop: (count) => dropped.push(count),
+    });
+    batcher.add('a');
+    batcher.add('b'); // full: [a, b] goes in flight
+    await vi.advanceTimersByTimeAsync(0);
+    batcher.add('c');
+    expect(dropped).toEqual([]);
+    batcher.add('d'); // 2 in flight + 2 buffered > 3: the oldest buffered entry goes
+    expect(dropped).toEqual([1]);
+    release();
+    const closing = batcher.close();
+    await vi.advanceTimersByTimeAsync(0);
+    release();
+    await closing;
+    expect(sent).toEqual([['a', 'b'], ['d']]);
+  });
+
+  it('[FR-11] a flush requested during an in-flight send also sends what arrived meanwhile', async () => {
+    let release: () => void = () => {};
+    const sent: string[][] = [];
+    const batcher = new Batcher<string>({
+      maxEntries: 10,
+      maxBytes: 1_000,
+      maxPending: 100,
+      flushIntervalMs: 1_000,
+      sizeOf: (item) => item.length,
+      send: (batch) =>
+        new Promise<void>((resolve) => {
+          sent.push(batch);
+          release = resolve;
+        }),
+      onError: () => {},
+      onDrop: () => {},
+    });
+    batcher.add('a');
+    const first = batcher.flush(); // [a] in flight
+    await vi.advanceTimersByTimeAsync(0);
+    batcher.add('b');
+    const second = batcher.flush(); // requested while [a] is still in flight
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    release();
+    await Promise.all([first, second]);
+    expect(sent).toEqual([['a'], ['b']]);
+  });
 });

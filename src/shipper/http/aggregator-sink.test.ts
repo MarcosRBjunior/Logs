@@ -55,4 +55,32 @@ describe('AggregatorSink', () => {
     expect(calls).toHaveLength(1);
     expect(warnings).toHaveLength(1);
   });
+
+  it('[FR-11] returns the rejected[] of a 202 so the caller can report them', async () => {
+    const rejected = [{ index: 0, errors: [{ field: 'message', code: 'MESSAGE_REQUIRED', message: 'message is required' }] }];
+    const body = JSON.stringify({ accepted: 0, rejected, indexing: 'none' });
+    await expect(sinkReturning(new Response(body, { status: 202 })).sink.send([entry])).resolves.toEqual({ accepted: 0, rejected, indexing: 'none' });
+  });
+
+  it.each([
+    ['without rejected[]', { accepted: 1, indexing: 'queued' }, { accepted: 1, rejected: [], indexing: 'queued' }],
+    ['with a non-array rejected', { accepted: 1, rejected: 'none', indexing: 'queued' }, { accepted: 1, rejected: [], indexing: 'queued' }],
+    ['that is not an object', [1, 2], { accepted: 1, rejected: [], indexing: 'unknown' }],
+  ])('[FR-11] tolerates a 202 body %s', async (_label, body, expected) => {
+    await expect(sinkReturning(new Response(JSON.stringify(body), { status: 202 })).sink.send([entry])).resolves.toEqual(expected);
+  });
+
+  it('[FR-11] keeps a 429 retryable when its body cannot be read', async () => {
+    const broken = new Response(new ReadableStream({ pull: (c) => c.error(new Error('reset')) }), { status: 429 });
+    const error = await sinkReturning(broken).sink.send([entry]).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(RetryableError);
+    expect((error as Error).message).toBe('aggregator answered 429');
+  });
+
+  it('[FR-11] drops a 4xx whose body cannot be read as non-retryable, with an empty body in the message', async () => {
+    const broken = new Response(new ReadableStream({ pull: (c) => c.error(new Error('reset')) }), { status: 400 });
+    const error = await sinkReturning(broken).sink.send([entry]).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(NonRetryableError);
+    expect((error as Error).message).toBe('aggregator rejected the batch (400): ');
+  });
 });

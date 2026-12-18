@@ -59,13 +59,23 @@ export class AggregatorSink {
     throw new NonRetryableError(response.status, `aggregator rejected the batch (${response.status}): ${body}`);
   }
 
-  /** The batch is already accepted; an unreadable body must not make the shipper send it again. */
+  /**
+   * The batch is already accepted: an unreadable or unexpected body must not make the shipper send it again,
+   * nor break the caller that reads rejected[]. Missing fields fall back to "all accepted, nothing rejected".
+   */
   private async readAccepted(response: Response, count: number): Promise<IngestResponse> {
+    let body: unknown;
     try {
-      return (await response.json()) as IngestResponse;
+      body = await response.json();
     } catch {
       this.opts.onWarn?.('aggregator accepted the batch but its response body was unreadable');
       return { accepted: count, rejected: [], indexing: 'unknown' };
     }
+    const fields = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    return {
+      accepted: typeof fields.accepted === 'number' ? fields.accepted : count,
+      rejected: Array.isArray(fields.rejected) ? (fields.rejected as IngestResponse['rejected']) : [],
+      indexing: typeof fields.indexing === 'string' ? fields.indexing : 'unknown',
+    };
   }
 }

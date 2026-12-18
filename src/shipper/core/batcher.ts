@@ -1,12 +1,13 @@
 export interface BatcherOptions<T> {
   readonly maxEntries: number;
   readonly maxBytes: number;
-  /** Upper bound of buffered entries while the aggregator is down; the oldest are dropped first. */
+  /** Upper bound of entries held (buffered plus the batch in flight); the oldest buffered ones are dropped first. */
   readonly maxPending: number;
   readonly flushIntervalMs: number;
   readonly sizeOf: (item: T) => number;
   /** Must handle its own retries; a rejection drops the batch through onError. */
   readonly send: (batch: T[]) => Promise<void>;
+  /** An exception thrown here is swallowed so the drain loop keeps going. */
   readonly onError: (error: unknown, batch: T[]) => void;
   readonly onDrop: (count: number) => void;
 }
@@ -18,6 +19,7 @@ export interface BatcherOptions<T> {
  */
 export class Batcher<T> {
   private buffer: T[] = [];
+  private inFlight = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private draining: Promise<void> | null = null;
   private flushRequested = false;
@@ -26,8 +28,8 @@ export class Batcher<T> {
 
   add(item: T): void {
     this.buffer.push(item);
-    if (this.buffer.length > this.opts.maxPending) {
-      const excess = this.buffer.length - this.opts.maxPending;
+    const excess = Math.min(this.buffer.length, this.buffer.length + this.inFlight - this.opts.maxPending);
+    if (excess > 0) {
       this.buffer.splice(0, excess);
       this.opts.onDrop(excess);
     }
@@ -64,10 +66,17 @@ export class Batcher<T> {
   private async drain(): Promise<void> {
     while (this.shouldSend()) {
       const batch = this.takeBatch();
+      this.inFlight = batch.length;
       try {
         await this.opts.send(batch);
       } catch (error) {
-        this.opts.onError(error, batch);
+        try {
+          this.opts.onError(error, batch);
+        } catch {
+          // A faulty error handler must not reject the drain: run() is fire-and-forget on the eager path.
+        }
+      } finally {
+        this.inFlight = 0;
       }
     }
     this.flushRequested = false;
