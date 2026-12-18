@@ -117,14 +117,17 @@ flowchart LR
 - `bySource` lists at most the 50 sources with the most logs in the window, by descending count; `total` and `byLevel` still count every source.
 
 ### FR-08 — Reindexing from the archive
-- `POST /v1/admin/reindex { "date": "YYYY-MM-DD" }` rebuilds a **closed** UTC day: it deletes from Elasticsearch every document whose `received_at` falls in `[day, day + 1)`, then rereads the day's archive partition and republishes it in batches of 500. The number of purged documents is logged; the response stays `{ republished }`.
+- `POST /v1/admin/reindex { "date": "YYYY-MM-DD" }` rebuilds a **closed** UTC day: it deletes from Elasticsearch every document whose `received_at` falls in `[day, day + 1)`, then rereads the day's archive partition and republishes it in batches of 500. The number of purged documents is logged; the response is `{ republished }`, plus `skipped` when some archive lines were left out (below).
 - The current UTC day and any future day are refused with `400 INVALID_COMMAND` (the day is still open, and its partition is still growing).
 - Running it again for the same day gives the same result: the purge removes what the previous run published. Inside a single backing index, the `create` op with `log_id` as `_id` also discards duplicates; across a daily rollover only the purge prevents them.
 - Read model unavailable during the purge → `503 READ_MODEL_UNAVAILABLE`, and nothing is republished.
-- Archive unreadable, or holding a line that is not a valid canonical document → `503 ARCHIVE_UNAVAILABLE`. Pipeline unreachable → `503 PIPELINE_UNAVAILABLE`; batches already published stay published, and the reindex can be run again.
+- An archive line that cannot be parsed or is not a valid canonical document (or an object that is not readable gzip) is
+  skipped: a structured warning names the archive object and line number, and the response reports the count as
+  `skipped`. One bad line therefore never blocks the rest of the day.
+- Archive storage unreadable (listing or fetching an object fails) → `503 ARCHIVE_UNAVAILABLE`. Pipeline unreachable → `503 PIPELINE_UNAVAILABLE`; batches already published stay published, and the reindex can be run again.
 - The purge and the republish are not atomic. If the purge succeeds and the republish fails, the day is temporarily
   incomplete in the read model (search and statistics miss some or all of its documents) until the reindex is run again;
-  the archive is unchanged, so a rerun restores the whole day without duplicates.
+  the archive is unchanged, so a rerun restores every valid line of the day without duplicates.
 - The purge runs as a background `delete_by_query` task (`conflicts: proceed`, `wait_for_completion: false`) that is polled
   until it completes, so it is not bound by the HTTP client's timeout. If it has not completed within
   `REINDEX_PURGE_TIMEOUT_MS` (default 10 minutes), the task is cancelled and the reindex answers

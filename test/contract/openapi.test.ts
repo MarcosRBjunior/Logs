@@ -35,6 +35,12 @@ describe('openapi contract validator', () => {
     expect(() => assertMatchesSchema('LogView', { ...view, receivedAt: '2026-12-16 12:00' })).toThrow(/must match format "date-time"/);
   });
 
+  it('[FR-08] accepts a ReindexResult with or without skipped, and rejects a negative count', () => {
+    expect(() => assertMatchesSchema('ReindexResult', { republished: 3 })).not.toThrow();
+    expect(() => assertMatchesSchema('ReindexResult', { republished: 3, skipped: 2 })).not.toThrow();
+    expect(() => assertMatchesSchema('ReindexResult', { republished: 3, skipped: -1 })).toThrow(/does not match ReindexResult/);
+  });
+
   it('fails loudly for unknown schema names', () => {
     expect(() => assertMatchesSchema('Nope', {})).toThrow(/not found/);
   });

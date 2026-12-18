@@ -1,14 +1,18 @@
 import type { LogCounts, LogReadModel, SearchCriteria, SearchPage, StatsCriteria } from '../../src/application/ports/log-read-model.js';
 import type { LogEntry } from '../../src/domain/log/log-entry.js';
-import type { LogArchive } from '../../src/application/ports/log-archive.js';
+import type { ArchiveLocation, ArchiveRecord, LogArchive } from '../../src/application/ports/log-archive.js';
 import type { LogIndexMaintenance } from '../../src/application/ports/log-index-maintenance.js';
 import type { LogPipeline } from '../../src/application/ports/log-pipeline.js';
 import type { AppLogger, Clock, IdGenerator } from '../../src/application/ports/system.js';
 
 export class InMemoryLogArchive implements LogArchive {
   readonly entries: LogEntry[] = [];
+  /** Corrupt lines to report while reading, each before the day's entry at index `before` (or at the end). */
+  readonly corrupt: { before: number; location: ArchiveLocation; reason: string }[] = [];
   failWith: Error | null = null;
   readFailWith: Error | null = null;
+  /** With readFailWith, fail after yielding this many of the day's entries instead of at once. */
+  readFailAfter = 0;
 
   constructor(private readonly calls: string[] = []) {}
 
@@ -18,11 +22,14 @@ export class InMemoryLogArchive implements LogArchive {
     this.entries.push(...entries);
   }
 
-  async *read(date: string): AsyncIterable<LogEntry> {
+  async *read(date: string): AsyncIterable<ArchiveRecord> {
     this.calls.push('archive.read');
-    if (this.readFailWith) throw this.readFailWith;
-    for (const entry of this.entries) {
-      if (entry.receivedAt.toISOString().slice(0, 10) === date) yield entry;
+    const day = this.entries.filter((entry) => entry.receivedAt.toISOString().slice(0, 10) === date);
+    for (let i = 0; i <= day.length; i += 1) {
+      if (this.readFailWith && i === this.readFailAfter) throw this.readFailWith;
+      for (const c of this.corrupt) if (c.before === i) yield { kind: 'corrupt', location: c.location, reason: c.reason };
+      const entry = day[i];
+      if (entry) yield { kind: 'entry', entry };
     }
   }
 }

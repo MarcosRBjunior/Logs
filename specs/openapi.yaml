@@ -92,6 +92,10 @@ components:
       required: [republished]
       properties:
         republished: { type: integer, minimum: 0 }
+        skipped:
+          type: integer
+          minimum: 1
+          description: Archive lines that could not be parsed or validated and were left out; present only when there were some.
     LogView:
       type: object
       additionalProperties: false

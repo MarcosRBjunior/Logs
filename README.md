@@ -63,10 +63,10 @@ curl -s 'http://localhost:3000/v1/logs/stats?interval=1h' -H "x-api-key: $KEY"
 curl -s -X POST http://localhost:3000/v1/admin/reindex \
   -H "x-api-key: $KEY" -H 'content-type: application/json' \
   -d "{\"date\":\"$(date -u -d yesterday +%F)\"}"
-# → 200 {"republished":N}
+# → 200 {"republished":N}, plus "skipped":M when M corrupt archive lines were left out
 ```
 
-**Reindexing a day.** The purge and the republish are two separate steps. If the purge succeeds and the republish then fails (`503 ARCHIVE_UNAVAILABLE` or `PIPELINE_UNAVAILABLE`), the day is temporarily incomplete in Elasticsearch: search and statistics miss some or all of its logs. The archive is untouched, so running the same reindex again once the backend is back restores the day completely, without duplicates. On a large day the purge can take minutes. It runs as a background Elasticsearch task that the API polls; if it has not finished within `REINDEX_PURGE_TIMEOUT_MS` (10 minutes by default), the task is cancelled and the reindex answers `503 READ_MODEL_UNAVAILABLE`.
+**Reindexing a day.** The purge and the republish are two separate steps. If the purge succeeds and the republish then fails (`503 ARCHIVE_UNAVAILABLE` or `PIPELINE_UNAVAILABLE`), the day is temporarily incomplete in Elasticsearch: search and statistics miss some or all of its logs. The archive is untouched, so running the same reindex again once the backend is back restores every valid line of the day, without duplicates. An archive line that cannot be parsed or validated is skipped rather than failing the reindex: it is logged as `corrupt archive line skipped` with the archive object and line number, and counted in `skipped`. `503 ARCHIVE_UNAVAILABLE` means the storage itself could not be read. On a large day the purge can take minutes. It runs as a background Elasticsearch task that the API polls; if it has not finished within `REINDEX_PURGE_TIMEOUT_MS` (10 minutes by default), the task is cancelled and the reindex answers `503 READ_MODEL_UNAVAILABLE`.
 
 Errors always use the body `{ "error": { "code", "message" } }`. When Elasticsearch, Logstash or the archive is down, the API answers `503` with `READ_MODEL_UNAVAILABLE`, `PIPELINE_UNAVAILABLE` or `ARCHIVE_UNAVAILABLE`.
 

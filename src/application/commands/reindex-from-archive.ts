@@ -13,6 +13,8 @@ export interface ReindexFromArchiveCommand {
 
 export interface ReindexResult {
   readonly republished: number;
+  /** Archive lines that could not be parsed or validated; present only when some were skipped. */
+  readonly skipped?: number;
 }
 
 export interface ReindexFromArchiveDeps {
@@ -42,6 +44,7 @@ export class ReindexFromArchiveHandler {
       this.deps.index.purgeReceivedOn(command.date),
     );
     let republished = 0;
+    let skipped = 0;
     let batch: LogEntry[] = [];
     const flush = async () => {
       const entries = batch;
@@ -51,16 +54,22 @@ export class ReindexFromArchiveHandler {
       );
       republished += entries.length;
     };
-    // Publish failures are already ApplicationErrors; anything else escaping the loop comes from reading the archive.
+    // Publish failures are already ApplicationErrors; anything else escaping the loop is a storage read failure.
+    // A corrupt line is skipped and counted instead: failing on it would purge the day and never restore it.
     await orUnavailable('ARCHIVE_UNAVAILABLE', 'log archive is unavailable, retry later', async () => {
-      for await (const entry of this.deps.archive.read(command.date)) {
-        batch.push(entry);
+      for await (const record of this.deps.archive.read(command.date)) {
+        if (record.kind === 'corrupt') {
+          skipped += 1;
+          this.deps.logger.warn({ date: command.date, ...record.location, reason: record.reason }, 'corrupt archive line skipped');
+          continue;
+        }
+        batch.push(record.entry);
         if (batch.length === REINDEX_BATCH_SIZE) await flush();
       }
       if (batch.length > 0) await flush();
     });
-    this.deps.logger.info({ date: command.date, purged, republished }, 'reindex finished');
-    return { republished };
+    this.deps.logger.info({ date: command.date, purged, republished, skipped }, 'reindex finished');
+    return skipped > 0 ? { republished, skipped } : { republished };
   }
 }
 

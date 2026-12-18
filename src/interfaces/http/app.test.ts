@@ -196,6 +196,16 @@ describe('POST /v1/admin/reindex', () => {
     expect(index.purgedDays).toEqual(['2026-12-15']);
   });
 
+  it('[FR-08] reports skipped corrupt archive lines in a contract-compliant ReindexResult', async () => {
+    const { app, archive } = setup();
+    archive.entries.push(aLogEntry({ now: new Date('2026-12-15T10:00:00.000Z') }));
+    archive.corrupt.push({ before: 0, location: { object: 'logs/dt=2026-12-15/source=url1/a.ndjson.gz', line: 2 }, reason: 'not JSON' });
+    const res = await app.inject({ method: 'POST', url: '/v1/admin/reindex', headers: AUTH, payload: { date: '2026-12-15' } });
+    expect(res.statusCode).toBe(200);
+    assertMatchesSchema('ReindexResult', res.json());
+    expect(res.json()).toEqual({ republished: 1, skipped: 1 });
+  });
+
   it('[FR-08] answers 400 INVALID_COMMAND for the current UTC day', async () => {
     const res = await setup().app.inject({ method: 'POST', url: '/v1/admin/reindex', headers: AUTH, payload: { date: '2026-12-16' } });
     expect([res.statusCode, res.json().error.code]).toEqual([400, 'INVALID_COMMAND']);

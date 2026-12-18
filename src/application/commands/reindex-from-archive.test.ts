@@ -66,7 +66,7 @@ describe('ReindexFromArchiveHandler', () => {
     expect(await handler.execute({ date: '2026-12-15' })).toEqual({ republished: 1 });
     expect(index.purgedDays).toEqual(['2026-12-15']);
     expect(calls).toEqual(['purge', 'archive.read', 'pipeline']);
-    expect(logger.infos).toEqual([{ obj: { date: '2026-12-15', purged: 7, republished: 1 }, msg: expect.stringContaining('reindex') }]);
+    expect(logger.infos).toEqual([{ obj: { date: '2026-12-15', purged: 7, republished: 1, skipped: 0 }, msg: expect.stringContaining('reindex') }]);
   });
 
   it('[FR-08] fails with READ_MODEL_UNAVAILABLE and publishes nothing when the purge fails', async () => {
@@ -75,5 +75,39 @@ describe('ReindexFromArchiveHandler', () => {
     index.failWith = new Error('es down');
     await expect(handler.execute({ date: '2026-12-15' })).rejects.toMatchObject({ code: 'READ_MODEL_UNAVAILABLE' });
     expect(pipeline.published).toEqual([]);
+  });
+
+  it('[FR-08] skips corrupt archive lines, republishes every valid line and reports how many were skipped', async () => {
+    const { archive, pipeline, handler, logger } = setup();
+    for (let i = 0; i < 600; i += 1) archive.entries.push(aLogEntry({ id: `e${i}`, now: new Date('2026-12-15T10:00:00.000Z') }));
+    archive.corrupt.push(
+      { before: 0, location: { object: 'logs/dt=2026-12-15/source=url1/a.ndjson.gz', line: 3 }, reason: 'not JSON' },
+      { before: 550, location: { object: 'logs/dt=2026-12-15/source=url1/b.ndjson.gz', line: 9 }, reason: 'level is not a known log level' },
+    );
+
+    const result = await handler.execute({ date: '2026-12-15' });
+
+    expect(result).toEqual({ republished: 600, skipped: 2 });
+    expect(pipeline.published.flat().map((e) => e.id)).toEqual(Array.from({ length: 600 }, (_, i) => `e${i}`));
+    expect(logger.warnings).toEqual([
+      {
+        obj: { date: '2026-12-15', object: 'logs/dt=2026-12-15/source=url1/a.ndjson.gz', line: 3, reason: 'not JSON' },
+        msg: 'corrupt archive line skipped',
+      },
+      {
+        obj: { date: '2026-12-15', object: 'logs/dt=2026-12-15/source=url1/b.ndjson.gz', line: 9, reason: 'level is not a known log level' },
+        msg: 'corrupt archive line skipped',
+      },
+    ]);
+    expect(logger.infos.at(-1)?.obj).toMatchObject({ republished: 600, skipped: 2 });
+  });
+
+  it('[FR-08] keeps ARCHIVE_UNAVAILABLE for storage failures in the middle of the partition', async () => {
+    const { archive, pipeline, handler } = setup();
+    for (let i = 0; i < 600; i += 1) archive.entries.push(aLogEntry({ id: `e${i}`, now: new Date('2026-12-15T10:00:00.000Z') }));
+    archive.readFailAfter = 550;
+    archive.readFailWith = new Error('connection reset');
+    await expect(handler.execute({ date: '2026-12-15' })).rejects.toMatchObject({ code: 'ARCHIVE_UNAVAILABLE' });
+    expect(pipeline.published.map((batch) => batch.length)).toEqual([500]);
   });
 });
