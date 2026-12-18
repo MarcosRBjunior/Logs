@@ -27,6 +27,26 @@ module.exports = {
       from: { path: '^src/interfaces' },
       to: { path: '^src/infrastructure|^src/(main|config)\\.ts$' },
     },
+    {
+      name: 'shipper-is-isolated',
+      comment: 'FR-11/NFR-04: the shipper talks to the aggregator only through the HTTP contract',
+      severity: 'error',
+      from: { path: '^src/shipper' },
+      to: { path: '^src/(?!shipper/)' },
+    },
+    {
+      name: 'aggregator-not-to-shipper',
+      severity: 'error',
+      from: { path: '^src/(?!shipper/)' },
+      to: { path: '^src/shipper/' },
+    },
+    {
+      name: 'shipper-core-is-pure',
+      comment: 'core holds the parsing/batching rules; Docker and HTTP live in adapters',
+      severity: 'error',
+      from: { path: '^src/shipper/core' },
+      to: { path: '^src/shipper/(docker|http)|^src/shipper/(main|config)\\.ts$|^node_modules' },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
