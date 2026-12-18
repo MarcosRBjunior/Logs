@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LogEntry, MAX_ATTRIBUTES, MAX_MESSAGE_BYTES, type RawLogInput } from './log-entry.js';
+import { LogEntry, MAX_ATTRIBUTE_KEY_LENGTH, MAX_ATTRIBUTES, MAX_MESSAGE_BYTES, type RawLogInput } from './log-entry.js';
 
 const NOW = new Date('2026-12-16T12:00:00.000Z');
 const VALID: RawLogInput = { message: 'GET /checkout 500', source: { type: 'web', name: 'url1' } };
@@ -130,5 +130,38 @@ describe('LogEntry.create strict input rules (fix round 1)', () => {
     expect(errorsOf({ ...VALID, attributes })).toEqual([
       expect.objectContaining({ field: `attributes.${key}`, code: 'INVALID_ATTRIBUTE_KEY' }),
     ]);
+  });
+});
+
+describe('LogEntry.create boundaries', () => {
+  it('[FR-02] keeps a message of exactly 32768 bytes and truncates one of 32769', () => {
+    const exact = propsOf({ ...VALID, message: 'm'.repeat(MAX_MESSAGE_BYTES) });
+    expect([exact.truncated, exact.message.length]).toEqual([false, MAX_MESSAGE_BYTES]);
+    const over = propsOf({ ...VALID, message: 'm'.repeat(MAX_MESSAGE_BYTES + 1) });
+    expect([over.truncated, over.message.length]).toEqual([true, MAX_MESSAGE_BYTES]);
+  });
+
+  it.each([16, 64])('[FR-02] accepts a %i-character trace id', (length) => {
+    expect(propsOf({ ...VALID, traceId: 'a'.repeat(length) }).traceId).toHaveLength(length);
+  });
+
+  it.each([15, 65])('[FR-02] rejects a %i-character trace id', (length) => {
+    expect(errorsOf({ ...VALID, traceId: 'a'.repeat(length) })).toEqual([expect.objectContaining({ code: 'INVALID_TRACE_ID' })]);
+  });
+
+  it('[FR-02] accepts exactly 50 attributes and rejects 51', () => {
+    const attrs = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, i]));
+    expect(Object.keys(propsOf({ ...VALID, attributes: attrs(MAX_ATTRIBUTES) }).attributes)).toHaveLength(50);
+    expect(errorsOf({ ...VALID, attributes: attrs(MAX_ATTRIBUTES + 1) })).toEqual([expect.objectContaining({ code: 'TOO_MANY_ATTRIBUTES' })]);
+  });
+
+  it('[FR-02] accepts a 64-character attribute key and rejects a 65-character one', () => {
+    const key64 = 'k'.repeat(MAX_ATTRIBUTE_KEY_LENGTH);
+    expect(propsOf({ ...VALID, attributes: { [key64]: 1 } }).attributes).toEqual({ [key64]: 1 });
+    expect(errorsOf({ ...VALID, attributes: { [`${key64}k`]: 1 } })).toEqual([expect.objectContaining({ code: 'INVALID_ATTRIBUTE_KEY' })]);
+  });
+
+  it('[FR-02] rejects an empty attribute key', () => {
+    expect(errorsOf({ ...VALID, attributes: { '': 1 } })).toEqual([expect.objectContaining({ code: 'INVALID_ATTRIBUTE_KEY' })]);
   });
 });

@@ -67,9 +67,10 @@ describe('IngestLogsHandler', () => {
   });
 
   it('[FR-04] fails with ARCHIVE_UNAVAILABLE and does not publish when the archive fails', async () => {
-    const { handler, archive, pipeline } = setup();
+    const { handler, archive, pipeline, calls } = setup();
     archive.failWith = new Error('s3 down');
     await expect(handler.execute({ entries: [valid()] })).rejects.toMatchObject({ code: 'ARCHIVE_UNAVAILABLE' });
+    expect(calls).toEqual(['archive']);
     expect(pipeline.published).toEqual([]);
   });
 
