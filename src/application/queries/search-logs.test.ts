@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FixedClock, StubLogReadModel } from '../../../test/fakes/ports.js';
+import { ApplicationError } from '../errors.js';
 import { type SearchLogsQuery, SearchLogsHandler } from './search-logs.js';
 
 const NOW = new Date('2026-12-16T12:00:00.000Z');
@@ -70,5 +71,17 @@ describe('SearchLogsHandler', () => {
     const { handler, readModel } = setup();
     readModel.page = { items: [], nextCursor: 'next' };
     expect(await handler.execute({})).toEqual({ items: [], nextCursor: 'next' });
+  });
+
+  it('[FR-06] maps a read model failure to READ_MODEL_UNAVAILABLE', async () => {
+    const { handler, readModel } = setup();
+    readModel.failWith = new Error('connect ECONNREFUSED 127.0.0.1:9200');
+    await expect(handler.execute({})).rejects.toMatchObject({ code: 'READ_MODEL_UNAVAILABLE' });
+  });
+
+  it('[FR-06] keeps an INVALID_QUERY raised by the read model (bad cursor) as is', async () => {
+    const { handler, readModel } = setup();
+    readModel.failWith = new ApplicationError('INVALID_QUERY', 'cursor is invalid');
+    await expect(handler.execute({ cursor: 'garbage' })).rejects.toMatchObject({ code: 'INVALID_QUERY' });
   });
 });

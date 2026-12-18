@@ -1,3 +1,4 @@
+import { orUnavailable } from '../errors.js';
 import { isStatsInterval, type LogCounts, type LogReadModel, type StatsInterval } from '../ports/log-read-model.js';
 import type { Clock } from '../ports/system.js';
 import { DAY_MS, invalidQuery, normalizeSourceNames, resolveTimeRange } from './query-params.js';
@@ -27,7 +28,10 @@ export class GetLogStatsHandler {
       throw invalidQuery(`the requested window produces more than ${MAX_BUCKETS} buckets; use a larger interval`);
     }
 
-    const counts = await this.deps.readModel.counts({ from, to, interval, sourceNames: normalizeSourceNames(query.sourceNames) });
+    const criteria = { from, to, interval, sourceNames: normalizeSourceNames(query.sourceNames) };
+    const counts = await orUnavailable('READ_MODEL_UNAVAILABLE', 'log statistics are unavailable, retry later', () =>
+      this.deps.readModel.counts(criteria),
+    );
     const errors = counts.byLevel.error + counts.byLevel.fatal;
     return { ...counts, errorRate: counts.total === 0 ? 0 : errors / counts.total };
   }

@@ -1,5 +1,6 @@
 import { type LogLevel, parseLogLevel } from '../../domain/log/log-level.js';
 import { isSourceType, type SourceType } from '../../domain/log/log-source.js';
+import { orUnavailable } from '../errors.js';
 import type { LogReadModel, SearchPage } from '../ports/log-read-model.js';
 import type { Clock } from '../ports/system.js';
 import { DAY_MS, invalidQuery, normalizeSourceNames, resolveTimeRange } from './query-params.js';
@@ -33,7 +34,7 @@ export class SearchLogsHandler {
     const text = query.text?.trim() || null;
     if (text !== null && text.length > MAX_TEXT_LENGTH) throw invalidQuery(`q must have at most ${MAX_TEXT_LENGTH} characters`);
 
-    return this.deps.readModel.search({
+    const criteria = {
       text,
       levels: parseLevels(query.levels),
       sourceTypes: parseSourceTypes(query.sourceTypes),
@@ -43,7 +44,8 @@ export class SearchLogsHandler {
       to,
       size,
       cursor: query.cursor || null,
-    });
+    };
+    return orUnavailable('READ_MODEL_UNAVAILABLE', 'log search is unavailable, retry later', () => this.deps.readModel.search(criteria));
   }
 }
 

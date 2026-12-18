@@ -43,4 +43,10 @@ describe('GetLogStatsHandler', () => {
     await expect(handler.execute({ interval: '1m', from: '2026-12-15T12:00:00Z' })).resolves.toBeDefined();
     await expect(handler.execute({ interval: '1m', from: '2026-12-14T12:00:00Z' })).rejects.toMatchObject({ code: 'INVALID_QUERY' });
   });
+
+  it('[FR-07] maps a read model failure to READ_MODEL_UNAVAILABLE', async () => {
+    const { handler, readModel } = setup();
+    readModel.failWith = new Error('es down');
+    await expect(handler.execute({})).rejects.toMatchObject({ code: 'READ_MODEL_UNAVAILABLE' });
+  });
 });

@@ -105,6 +105,7 @@ flowchart LR
 - `GET /v1/logs` with filters `q` (free text on `message`, AND operator), `level` (CSV), `sourceType` (CSV), `source` (CSV of names), `traceId`, `from`, `to`, `size` (1–200, default 50) and `cursor`.
 - Default window: the last 24 h. `from > to` or a window longer than 31 days → `400 INVALID_QUERY`.
 - Ordering: `@timestamp desc`, with `log_id desc` as tiebreaker. Pagination uses an opaque cursor (`search_after`); `nextCursor` is `null` on the last page.
+- Elasticsearch unavailable → `503 READ_MODEL_UNAVAILABLE` (same for FR-07). Any other unexpected failure → `500 INTERNAL`, with no internal detail in the body.
 
 ### FR-07 — Statistics
 - `GET /v1/logs/stats?from&to&interval&source` → `{ total, errorRate, byLevel, bySource[], histogram[] }`.
@@ -114,6 +115,7 @@ flowchart LR
 ### FR-08 — Reindexing from the archive
 - `POST /v1/admin/reindex { "date": "YYYY-MM-DD" }` rereads the day's partition and republishes it in batches of 500.
 - Idempotent: the ES document uses `log_id` as `_id` (`create` op), so duplicates are discarded.
+- Archive unreadable → `503 ARCHIVE_UNAVAILABLE`. Pipeline unreachable → `503 PIPELINE_UNAVAILABLE`; batches already published stay published, and the reindex can be run again.
 
 ### FR-09 — Health checks
 - `GET /health/live` → always `200`. `GET /health/ready` → `200` if ES responds, otherwise `503`. Neither requires an API key.

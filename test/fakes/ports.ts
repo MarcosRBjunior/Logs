@@ -7,6 +7,7 @@ import type { AppLogger, Clock, IdGenerator } from '../../src/application/ports/
 export class InMemoryLogArchive implements LogArchive {
   readonly entries: LogEntry[] = [];
   failWith: Error | null = null;
+  readFailWith: Error | null = null;
 
   constructor(private readonly calls: string[] = []) {}
 
@@ -17,6 +18,8 @@ export class InMemoryLogArchive implements LogArchive {
   }
 
   async *read(date: string): AsyncIterable<LogEntry> {
+    this.calls.push('archive.read');
+    if (this.readFailWith) throw this.readFailWith;
     for (const entry of this.entries) {
       if (entry.receivedAt.toISOString().slice(0, 10) === date) yield entry;
     }
@@ -26,12 +29,15 @@ export class InMemoryLogArchive implements LogArchive {
 export class InMemoryLogPipeline implements LogPipeline {
   readonly published: LogEntry[][] = [];
   failWith: Error | null = null;
+  /** When set, publish fails once this many batches have gone through. */
+  failAfterBatches: number | null = null;
 
   constructor(private readonly calls: string[] = []) {}
 
   async publish(entries: readonly LogEntry[]): Promise<void> {
     this.calls.push('pipeline');
     if (this.failWith) throw this.failWith;
+    if (this.failAfterBatches !== null && this.published.length >= this.failAfterBatches) throw new Error('pipeline down');
     this.published.push([...entries]);
   }
 }
@@ -75,14 +81,17 @@ export class StubLogReadModel implements LogReadModel {
   lastCounts: StatsCriteria | null = null;
   page: SearchPage = { items: [], nextCursor: null };
   countsResult: LogCounts = emptyCounts();
+  failWith: Error | null = null;
 
   async search(criteria: SearchCriteria): Promise<SearchPage> {
     this.lastSearch = criteria;
+    if (this.failWith) throw this.failWith;
     return this.page;
   }
 
   async counts(criteria: StatsCriteria): Promise<LogCounts> {
     this.lastCounts = criteria;
+    if (this.failWith) throw this.failWith;
     return this.countsResult;
   }
 }

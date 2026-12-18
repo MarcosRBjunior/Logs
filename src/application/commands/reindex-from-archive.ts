@@ -1,5 +1,5 @@
 import type { LogEntry } from '../../domain/log/log-entry.js';
-import { ApplicationError } from '../errors.js';
+import { ApplicationError, orUnavailable } from '../errors.js';
 import type { LogArchive } from '../ports/log-archive.js';
 import type { LogPipeline } from '../ports/log-pipeline.js';
 
@@ -20,18 +20,22 @@ export class ReindexFromArchiveHandler {
     assertCalendarDate(command.date);
     let republished = 0;
     let batch: LogEntry[] = [];
-    for await (const entry of this.deps.archive.read(command.date)) {
-      batch.push(entry);
-      if (batch.length === REINDEX_BATCH_SIZE) {
-        await this.deps.pipeline.publish(batch);
-        republished += batch.length;
-        batch = [];
+    const flush = async () => {
+      const entries = batch;
+      batch = [];
+      await orUnavailable('PIPELINE_UNAVAILABLE', 'indexing pipeline is unavailable, retry the reindex later', () =>
+        this.deps.pipeline.publish(entries),
+      );
+      republished += entries.length;
+    };
+    // Publish failures are already ApplicationErrors; anything else escaping the loop comes from reading the archive.
+    await orUnavailable('ARCHIVE_UNAVAILABLE', 'log archive is unavailable, retry later', async () => {
+      for await (const entry of this.deps.archive.read(command.date)) {
+        batch.push(entry);
+        if (batch.length === REINDEX_BATCH_SIZE) await flush();
       }
-    }
-    if (batch.length > 0) {
-      await this.deps.pipeline.publish(batch);
-      republished += batch.length;
-    }
+      if (batch.length > 0) await flush();
+    });
     return { republished };
   }
 }

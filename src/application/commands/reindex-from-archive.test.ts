@@ -31,4 +31,19 @@ describe('ReindexFromArchiveHandler', () => {
   it.each(['2026-13-01', '16/12/2026', '2026-02-30', ''])('[FR-08] rejects invalid date "%s"', async (date) => {
     await expect(setup().handler.execute({ date })).rejects.toMatchObject({ code: 'INVALID_COMMAND' });
   });
+
+  it('[FR-08] fails with PIPELINE_UNAVAILABLE when publishing a later batch fails', async () => {
+    const { archive, pipeline, handler } = setup();
+    for (let i = 0; i < 700; i += 1) archive.entries.push(aLogEntry({ id: `e${i}`, now: new Date('2026-12-15T10:00:00.000Z') }));
+    pipeline.failAfterBatches = 1;
+    await expect(handler.execute({ date: '2026-12-15' })).rejects.toMatchObject({ code: 'PIPELINE_UNAVAILABLE' });
+    expect(pipeline.published.map((batch) => batch.length)).toEqual([500]);
+  });
+
+  it('[FR-08] fails with ARCHIVE_UNAVAILABLE when the archive cannot be read', async () => {
+    const { archive, pipeline, handler } = setup();
+    archive.readFailWith = new Error('s3 down');
+    await expect(handler.execute({ date: '2026-12-15' })).rejects.toMatchObject({ code: 'ARCHIVE_UNAVAILABLE' });
+    expect(pipeline.published).toEqual([]);
+  });
 });

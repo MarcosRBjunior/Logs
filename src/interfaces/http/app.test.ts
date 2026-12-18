@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
+import { aLogEntry } from '../../../test/builders/log-entry.builder.js';
 import { assertMatchesSchema } from '../../../test/contract/openapi.js';
 import {
   emptyCounts,
@@ -21,7 +22,7 @@ const AUTH = { 'x-api-key': KEY };
 const NOW = new Date('2026-12-16T12:00:00.000Z');
 const apps: FastifyInstance[] = [];
 
-function setup(options: { ready?: boolean } = {}) {
+function setup(options: { ready?: boolean; search?: SearchLogsHandler } = {}) {
   const archive = new InMemoryLogArchive();
   const pipeline = new InMemoryLogPipeline();
   const readModel = new StubLogReadModel();
@@ -29,7 +30,7 @@ function setup(options: { ready?: boolean } = {}) {
   const app = buildApp({
     ingest: new IngestLogsHandler({ archive, pipeline, clock, ids: new SequentialIds(), logger: new SpyLogger() }),
     reindex: new ReindexFromArchiveHandler({ archive, pipeline }),
-    search: new SearchLogsHandler({ readModel, clock }),
+    search: options.search ?? new SearchLogsHandler({ readModel, clock }),
     stats: new GetLogStatsHandler({ readModel, clock }),
     readiness: async () => options.ready ?? true,
     apiKeys: [KEY],
@@ -182,6 +183,37 @@ describe('GET /v1/logs', () => {
   it('[FR-06] answers 400 INVALID_QUERY for invalid filters', async () => {
     const res = await setup().app.inject({ method: 'GET', url: '/v1/logs?level=loud', headers: AUTH });
     expect([res.statusCode, res.json().error.code]).toEqual([400, 'INVALID_QUERY']);
+  });
+});
+
+describe('backend failures', () => {
+  it.each(['/v1/logs', '/v1/logs/stats'])('[FR-06] answers 503 READ_MODEL_UNAVAILABLE on %s when Elasticsearch fails', async (url) => {
+    const { app, readModel } = setup();
+    readModel.failWith = new Error('connect ECONNREFUSED 10.0.0.7:9200');
+    const res = await app.inject({ method: 'GET', url, headers: AUTH });
+    expect([res.statusCode, res.json().error.code]).toEqual([503, 'READ_MODEL_UNAVAILABLE']);
+    assertMatchesSchema('Error', res.json());
+    expect(res.body).not.toContain('10.0.0.7');
+  });
+
+  it('[FR-08] answers 503 PIPELINE_UNAVAILABLE when reindex cannot publish', async () => {
+    const { app, archive, pipeline } = setup();
+    archive.entries.push(aLogEntry({ now: new Date('2026-12-15T10:00:00.000Z') }));
+    pipeline.failWith = new Error('ECONNREFUSED');
+    const res = await app.inject({ method: 'POST', url: '/v1/admin/reindex', headers: AUTH, payload: { date: '2026-12-15' } });
+    expect([res.statusCode, res.json().error.code]).toEqual([503, 'PIPELINE_UNAVAILABLE']);
+    assertMatchesSchema('Error', res.json());
+  });
+
+  it('[FR-06] answers 500 INTERNAL with a contract Error and no internal detail on an unexpected error', async () => {
+    const { app } = setup({
+      search: { execute: async () => Promise.reject(new Error('secret stack detail')) } as unknown as SearchLogsHandler,
+    });
+    const res = await app.inject({ method: 'GET', url: '/v1/logs', headers: AUTH });
+    expect(res.statusCode).toBe(500);
+    assertMatchesSchema('Error', res.json());
+    expect(res.json()).toEqual({ error: { code: 'INTERNAL', message: 'internal server error' } });
+    expect(res.body).not.toContain('secret');
   });
 });
 

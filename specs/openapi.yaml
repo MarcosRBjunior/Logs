@@ -166,7 +166,7 @@ paths:
         '400': { description: Empty batch or invalid body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Missing or invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '413': { description: Batch or body too large, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Archive unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Archive unavailable (ARCHIVE_UNAVAILABLE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     get:
       summary: Search logs (FR-06)
       parameters:
@@ -182,6 +182,8 @@ paths:
       responses:
         '200': { description: Page of results, content: { application/json: { schema: { $ref: '#/components/schemas/SearchPage' } } } }
         '400': { description: Invalid query, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Missing or invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Elasticsearch unavailable (READ_MODEL_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /v1/logs/stats:
     get:
       summary: Aggregated statistics (FR-07)
@@ -193,6 +195,8 @@ paths:
       responses:
         '200': { description: Statistics, content: { application/json: { schema: { $ref: '#/components/schemas/LogStats' } } } }
         '400': { description: Invalid query, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Missing or invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Elasticsearch unavailable (READ_MODEL_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /v1/admin/reindex:
     post:
       summary: Republish a daily archive partition (FR-08)
@@ -203,6 +207,8 @@ paths:
       responses:
         '200': { description: Republished, content: { application/json: { schema: { $ref: '#/components/schemas/ReindexResult' } } } }
         '400': { description: Invalid date, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Missing or invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Archive or pipeline unavailable (ARCHIVE_UNAVAILABLE, PIPELINE_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /health/live:
     get:
       security: []
