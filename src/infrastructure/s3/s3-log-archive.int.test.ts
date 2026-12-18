@@ -68,4 +68,25 @@ describe('S3LogArchive', () => {
 
     expect(read.sort((a, b) => a.id.localeCompare(b.id))).toEqual(written.map((e) => e.toProps()));
   });
+
+  it('[FR-08] follows continuation tokens across listing pages', async () => {
+    let listCalls = 0;
+    const counting = {
+      send: (command: Parameters<S3Client['send']>[0]) => {
+        if (command instanceof ListObjectsV2Command) listCalls += 1;
+        return s3.send(command);
+      },
+    } as unknown as S3Client;
+    const archive = new S3LogArchive(counting, BUCKET, new SequentialIds(), 'paged', { listPageSize: 1 });
+    const now = new Date('2026-12-13T09:00:00.000Z');
+    const written = ['p1', 'p2', 'p3'].map((id, i) => aLogEntry({ id, now, source: { type: 'web', name: `src${i}` } }));
+    await archive.append(written); // one object per source partition: three objects
+
+    const read = [];
+    for await (const entry of archive.read('2026-12-13')) read.push(entry.id);
+
+    expect(read.sort()).toEqual(['p1', 'p2', 'p3']);
+    // At least one page per object; some servers also return a final empty page after the last key.
+    expect(listCalls).toBeGreaterThanOrEqual(3);
+  });
 });

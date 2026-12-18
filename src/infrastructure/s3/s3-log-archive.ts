@@ -7,6 +7,11 @@ import { fromLogDocument, type LogDocument, toLogDocument } from '../serializati
 
 const dayOf = (date: Date): string => date.toISOString().slice(0, 10);
 
+export interface S3LogArchiveOptions {
+  /** Keys per ListObjectsV2 page; undefined keeps the service default (1000 on AWS). */
+  readonly listPageSize?: number;
+}
+
 /** Append-only archive: logs/dt=YYYY-MM-DD/source=<name>/<iso>-<id>.ndjson.gz. Works with AWS S3, GCS (interop) and MinIO. */
 export class S3LogArchive implements LogArchive {
   constructor(
@@ -14,6 +19,7 @@ export class S3LogArchive implements LogArchive {
     private readonly bucket: string,
     private readonly ids: IdGenerator,
     private readonly prefix = 'logs',
+    private readonly options: S3LogArchiveOptions = {},
   ) {}
 
   async append(entries: readonly LogEntry[]): Promise<void> {
@@ -31,7 +37,12 @@ export class S3LogArchive implements LogArchive {
     let continuationToken: string | undefined;
     do {
       const page = await this.s3.send(
-        new ListObjectsV2Command({ Bucket: this.bucket, Prefix: `${this.prefix}/dt=${date}/`, ContinuationToken: continuationToken }),
+        new ListObjectsV2Command({
+          Bucket: this.bucket,
+          Prefix: `${this.prefix}/dt=${date}/`,
+          ContinuationToken: continuationToken,
+          MaxKeys: this.options.listPageSize,
+        }),
       );
       for (const object of page.Contents ?? []) {
         if (!object.Key) continue;
