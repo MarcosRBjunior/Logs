@@ -33,7 +33,9 @@ export async function ensureSchema(client: Client, opts: { readonly hotRetention
           source: { properties: { type: { type: 'keyword' }, name: { type: 'keyword' } } },
           message: { type: 'text' },
           trace_id: { type: 'keyword' },
-          attributes: { type: 'flattened' },
+          // Values above ignore_above stay in _source but are not indexed. Without it, a single value longer than
+          // Lucene's 32 KiB term limit makes ES reject the whole document, and Logstash drops it.
+          attributes: { type: 'flattened', ignore_above: 8191 },
           truncated: { type: 'boolean' },
         },
       },

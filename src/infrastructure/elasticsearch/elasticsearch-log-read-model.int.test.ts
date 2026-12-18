@@ -138,6 +138,20 @@ describe('ElasticsearchLogReadModel.counts', () => {
   });
 });
 
+describe('attribute values', () => {
+  it('[FR-02] keeps a document whose attribute value exceeds the flattened keyword limit', async () => {
+    const big = 'x'.repeat(40_000);
+    const result = await index([
+      // Outside the shared fixture window so the other assertions keep their counts.
+      aLogEntry({ id: 'big-attr', now: at(600), timestamp: at(500).toISOString(), message: 'oversized attribute payload', source: { type: 'web', name: 'url9' }, attributes: { body: big } }),
+    ]);
+    expect(result.errors).toBe(false);
+    const page = await readModel.search(criteria({ text: 'oversized', from: at(400), to: at(600) }));
+    expect(page.items.map((i) => i.id)).toEqual(['big-attr']);
+    expect(page.items[0]?.attributes.body).toBe(big);
+  });
+});
+
 describe('idempotency', () => {
   it('[FR-08] rejects a duplicate document with the same log_id', async () => {
     const result = await index([seed('a1', 0, { level: 'info', message: 'GET /home 200', source: { type: 'web', name: 'url1' } })]);
