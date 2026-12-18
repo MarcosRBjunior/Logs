@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { aLogEntry } from '../../../test/builders/log-entry.builder.js';
-import { InMemoryLogArchive, InMemoryLogPipeline } from '../../../test/fakes/ports.js';
+import { FixedClock, InMemoryLogArchive, InMemoryLogIndexMaintenance, InMemoryLogPipeline, SpyLogger } from '../../../test/fakes/ports.js';
 import { ReindexFromArchiveHandler } from './reindex-from-archive.js';
 
+const NOW = new Date('2026-12-16T12:00:00.000Z');
+
 function setup() {
-  const archive = new InMemoryLogArchive();
-  const pipeline = new InMemoryLogPipeline();
-  return { archive, pipeline, handler: new ReindexFromArchiveHandler({ archive, pipeline }) };
+  const calls: string[] = [];
+  const archive = new InMemoryLogArchive(calls);
+  const pipeline = new InMemoryLogPipeline(calls);
+  const index = new InMemoryLogIndexMaintenance(calls);
+  const logger = new SpyLogger();
+  const handler = new ReindexFromArchiveHandler({ archive, pipeline, index, clock: new FixedClock(NOW), logger });
+  return { calls, archive, pipeline, index, logger, handler };
 }
 
 describe('ReindexFromArchiveHandler', () => {
@@ -44,6 +50,30 @@ describe('ReindexFromArchiveHandler', () => {
     const { archive, pipeline, handler } = setup();
     archive.readFailWith = new Error('s3 down');
     await expect(handler.execute({ date: '2026-12-15' })).rejects.toMatchObject({ code: 'ARCHIVE_UNAVAILABLE' });
+    expect(pipeline.published).toEqual([]);
+  });
+
+  it.each(['2026-12-16', '2026-12-17', '2027-01-01'])('[FR-08] refuses %s because that day is still open', async (date) => {
+    const { handler, calls } = setup();
+    await expect(handler.execute({ date })).rejects.toMatchObject({ code: 'INVALID_COMMAND', message: expect.stringContaining('still open') });
+    expect(calls).toEqual([]);
+  });
+
+  it('[FR-08] purges the day from the read model before republishing it', async () => {
+    const { archive, index, handler, calls, logger } = setup();
+    archive.entries.push(aLogEntry({ id: 'e1', now: new Date('2026-12-15T10:00:00.000Z') }));
+    index.purgedCount = 7;
+    expect(await handler.execute({ date: '2026-12-15' })).toEqual({ republished: 1 });
+    expect(index.purgedDays).toEqual(['2026-12-15']);
+    expect(calls).toEqual(['purge', 'archive.read', 'pipeline']);
+    expect(logger.infos).toEqual([{ obj: { date: '2026-12-15', purged: 7, republished: 1 }, msg: expect.stringContaining('reindex') }]);
+  });
+
+  it('[FR-08] fails with READ_MODEL_UNAVAILABLE and publishes nothing when the purge fails', async () => {
+    const { archive, pipeline, index, handler } = setup();
+    archive.entries.push(aLogEntry({ id: 'e1', now: new Date('2026-12-15T10:00:00.000Z') }));
+    index.failWith = new Error('es down');
+    await expect(handler.execute({ date: '2026-12-15' })).rejects.toMatchObject({ code: 'READ_MODEL_UNAVAILABLE' });
     expect(pipeline.published).toEqual([]);
   });
 });

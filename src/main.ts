@@ -6,6 +6,7 @@ import { ReindexFromArchiveHandler } from './application/commands/reindex-from-a
 import { GetLogStatsHandler } from './application/queries/get-log-stats.js';
 import { SearchLogsHandler } from './application/queries/search-logs.js';
 import { loadConfig } from './config.js';
+import { ElasticsearchLogIndexMaintenance } from './infrastructure/elasticsearch/elasticsearch-log-index-maintenance.js';
 import { ElasticsearchLogReadModel } from './infrastructure/elasticsearch/elasticsearch-log-read-model.js';
 import { ensureSchema } from './infrastructure/elasticsearch/schema.js';
 import { LogstashTcpPipeline } from './infrastructure/logstash/logstash-tcp-pipeline.js';
@@ -26,10 +27,11 @@ const ids = new UuidIdGenerator();
 const archive = new S3LogArchive(s3, config.S3_BUCKET, ids);
 const pipeline = new LogstashTcpPipeline({ host: config.LOGSTASH_HOST, port: config.LOGSTASH_PORT });
 const readModel = new ElasticsearchLogReadModel(elasticsearch);
+const index = new ElasticsearchLogIndexMaintenance(elasticsearch);
 
 const app = buildApp({
   ingest: new IngestLogsHandler({ archive, pipeline, clock, ids, logger }),
-  reindex: new ReindexFromArchiveHandler({ archive, pipeline }),
+  reindex: new ReindexFromArchiveHandler({ archive, pipeline, index, clock, logger }),
   search: new SearchLogsHandler({ readModel, clock }),
   stats: new GetLogStatsHandler({ readModel, clock }),
   readiness: async () => elasticsearch.ping().catch(() => false),

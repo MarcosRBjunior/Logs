@@ -199,16 +199,19 @@ paths:
         '503': { description: 'Elasticsearch unavailable (READ_MODEL_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /v1/admin/reindex:
     post:
-      summary: Republish a daily archive partition (FR-08)
+      summary: Rebuild a closed UTC day from the archive (FR-08)
+      description: >-
+        Deletes the day's documents from Elasticsearch (by received_at), then republishes the archive partition.
+        The current UTC day and future days are refused with 400 INVALID_COMMAND.
       requestBody:
         required: true
         content:
           application/json: { schema: { $ref: '#/components/schemas/ReindexRequest' } }
       responses:
         '200': { description: Republished, content: { application/json: { schema: { $ref: '#/components/schemas/ReindexResult' } } } }
-        '400': { description: Invalid date, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: Invalid date, or a day that is still open (INVALID_COMMAND), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Missing or invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: 'Archive or pipeline unavailable (ARCHIVE_UNAVAILABLE, PIPELINE_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Archive, pipeline or Elasticsearch unavailable (ARCHIVE_UNAVAILABLE, PIPELINE_UNAVAILABLE, READ_MODEL_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /health/live:
     get:
       security: []

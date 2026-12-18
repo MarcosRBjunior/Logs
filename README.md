@@ -6,7 +6,9 @@ Behavior is defined in [`docs/specs/log-aggregator.spec.md`](docs/specs/log-aggr
 ## Architecture at a glance
 
 - **API** (Fastify, port 3000): validates and accepts log batches, serves search and statistics. It is the only entry point; all `/v1` routes require an `x-api-key` header.
-- **Ingestion path**: API → Logstash (TCP 5000, internal network only) → Elasticsearch data stream `logs-aggregator-default`. Writes are idempotent per `log_id`.
+- **Ingestion path**: API → Logstash (TCP 5000, internal network only) → Elasticsearch data stream `logs-aggregator-default`. Delivery is at-least-once: Logstash keeps a persisted queue and a dead-letter queue, and Elasticsearch discards a redelivered `log_id` only within the same daily backing index.
+- **Reindex**: `POST /v1/admin/reindex` rebuilds a closed UTC day from the archive. It first deletes that day's documents from Elasticsearch, then republishes the partition, so it never duplicates. The current day is refused.
+- **Duplicates you can still see**: a client that retries a request after losing the `202` sends the same logs again, and they get new `log_id`s. The archive and the index then hold both copies.
 - **Long-term archive**: the API appends compressed NDJSON batches to an S3-compatible bucket (`logs/dt=YYYY-MM-DD/source=<name>/...`). MinIO plays this role locally.
 - **Visualization**: Kibana reads the same data stream.
 

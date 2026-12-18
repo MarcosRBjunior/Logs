@@ -1,6 +1,7 @@
 import type { LogCounts, LogReadModel, SearchCriteria, SearchPage, StatsCriteria } from '../../src/application/ports/log-read-model.js';
 import type { LogEntry } from '../../src/domain/log/log-entry.js';
 import type { LogArchive } from '../../src/application/ports/log-archive.js';
+import type { LogIndexMaintenance } from '../../src/application/ports/log-index-maintenance.js';
 import type { LogPipeline } from '../../src/application/ports/log-pipeline.js';
 import type { AppLogger, Clock, IdGenerator } from '../../src/application/ports/system.js';
 
@@ -39,6 +40,21 @@ export class InMemoryLogPipeline implements LogPipeline {
     if (this.failWith) throw this.failWith;
     if (this.failAfterBatches !== null && this.published.length >= this.failAfterBatches) throw new Error('pipeline down');
     this.published.push([...entries]);
+  }
+}
+
+export class InMemoryLogIndexMaintenance implements LogIndexMaintenance {
+  readonly purgedDays: string[] = [];
+  failWith: Error | null = null;
+  purgedCount = 0;
+
+  constructor(private readonly calls: string[] = []) {}
+
+  async purgeReceivedOn(date: string): Promise<number> {
+    this.calls.push('purge');
+    if (this.failWith) throw this.failWith;
+    this.purgedDays.push(date);
+    return this.purgedCount;
   }
 }
 

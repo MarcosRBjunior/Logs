@@ -6,6 +6,7 @@ import {
   emptyCounts,
   FixedClock,
   InMemoryLogArchive,
+  InMemoryLogIndexMaintenance,
   InMemoryLogPipeline,
   SequentialIds,
   SpyLogger,
@@ -26,17 +27,18 @@ function setup(options: { ready?: boolean; search?: SearchLogsHandler } = {}) {
   const archive = new InMemoryLogArchive();
   const pipeline = new InMemoryLogPipeline();
   const readModel = new StubLogReadModel();
+  const index = new InMemoryLogIndexMaintenance();
   const clock = new FixedClock(NOW);
   const app = buildApp({
     ingest: new IngestLogsHandler({ archive, pipeline, clock, ids: new SequentialIds(), logger: new SpyLogger() }),
-    reindex: new ReindexFromArchiveHandler({ archive, pipeline }),
+    reindex: new ReindexFromArchiveHandler({ archive, pipeline, index, clock, logger: new SpyLogger() }),
     search: options.search ?? new SearchLogsHandler({ readModel, clock }),
     stats: new GetLogStatsHandler({ readModel, clock }),
     readiness: async () => options.ready ?? true,
     apiKeys: [KEY],
   });
   apps.push(app);
-  return { app, archive, pipeline, readModel };
+  return { app, archive, pipeline, readModel, index };
 }
 
 afterEach(async () => {
@@ -139,13 +141,20 @@ describe('POST /v1/logs', () => {
 });
 
 describe('POST /v1/admin/reindex', () => {
-  it('[FR-08] republishes a day and returns a ReindexResult', async () => {
-    const { app } = setup();
-    await app.inject({ method: 'POST', url: '/v1/logs', headers: AUTH, payload: { entries: [entry] } });
-    const res = await app.inject({ method: 'POST', url: '/v1/admin/reindex', headers: AUTH, payload: { date: '2026-12-16' } });
+  it('[FR-08] rebuilds a closed day and returns a ReindexResult', async () => {
+    const { app, archive, index } = setup();
+    archive.entries.push(aLogEntry({ now: new Date('2026-12-15T10:00:00.000Z') }));
+    const res = await app.inject({ method: 'POST', url: '/v1/admin/reindex', headers: AUTH, payload: { date: '2026-12-15' } });
     expect(res.statusCode).toBe(200);
     assertMatchesSchema('ReindexResult', res.json());
     expect(res.json()).toEqual({ republished: 1 });
+    expect(index.purgedDays).toEqual(['2026-12-15']);
+  });
+
+  it('[FR-08] answers 400 INVALID_COMMAND for the current UTC day', async () => {
+    const res = await setup().app.inject({ method: 'POST', url: '/v1/admin/reindex', headers: AUTH, payload: { date: '2026-12-16' } });
+    expect([res.statusCode, res.json().error.code]).toEqual([400, 'INVALID_COMMAND']);
+    assertMatchesSchema('Error', res.json());
   });
 });
 

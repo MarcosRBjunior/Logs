@@ -5,6 +5,7 @@ import type { SearchCriteria } from '../../application/ports/log-read-model.js';
 import type { LogEntry, RawLogInput } from '../../domain/log/log-entry.js';
 import { aLogEntry } from '../../../test/builders/log-entry.builder.js';
 import { toLogDocument } from '../serialization/log-document.js';
+import { ElasticsearchLogIndexMaintenance } from './elasticsearch-log-index-maintenance.js';
 import { ElasticsearchLogReadModel } from './elasticsearch-log-read-model.js';
 import { DATA_STREAM, ensureSchema, ILM_POLICY, INDEX_TEMPLATE } from './schema.js';
 
@@ -149,6 +150,32 @@ describe('attribute values', () => {
     const page = await readModel.search(criteria({ text: 'oversized', from: at(400), to: at(600) }));
     expect(page.items.map((i) => i.id)).toEqual(['big-attr']);
     expect(page.items[0]?.attributes.body).toBe(big);
+  });
+});
+
+describe('ElasticsearchLogIndexMaintenance.purgeReceivedOn', () => {
+  const countIds = async (logIds: string[]) =>
+    (await client.count({ index: DATA_STREAM, query: { terms: { log_id: logIds } } })).count;
+
+  it('[FR-08] deletes only the documents received on that UTC day', async () => {
+    const received = (iso: string, id: string) => aLogEntry({ id, now: new Date(iso), timestamp: new Date(iso).toISOString() });
+    await index([
+      received('2026-12-09T23:59:59.999Z', 'p-before'),
+      received('2026-12-10T00:00:00.000Z', 'p-start'),
+      received('2026-12-10T23:59:59.999Z', 'p-end'),
+      received('2026-12-11T00:00:00.000Z', 'p-after'),
+    ]);
+    const maintenance = new ElasticsearchLogIndexMaintenance(client);
+
+    expect(await maintenance.purgeReceivedOn('2026-12-10')).toBe(2);
+
+    expect(await countIds(['p-start', 'p-end'])).toBe(0);
+    expect(await countIds(['p-before', 'p-after'])).toBe(2);
+    expect(await countIds(['a1', 'a2', 'a3', 'a4'])).toBe(4);
+  });
+
+  it('[FR-08] reports 0 when the data stream does not exist yet', async () => {
+    expect(await new ElasticsearchLogIndexMaintenance(client, 'logs-aggregator-missing').purgeReceivedOn('2026-12-10')).toBe(0);
   });
 });
 

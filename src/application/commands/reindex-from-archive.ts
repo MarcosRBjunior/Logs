@@ -1,7 +1,9 @@
 import type { LogEntry } from '../../domain/log/log-entry.js';
 import { ApplicationError, orUnavailable } from '../errors.js';
 import type { LogArchive } from '../ports/log-archive.js';
+import type { LogIndexMaintenance } from '../ports/log-index-maintenance.js';
 import type { LogPipeline } from '../ports/log-pipeline.js';
+import type { AppLogger, Clock } from '../ports/system.js';
 
 export const REINDEX_BATCH_SIZE = 500;
 
@@ -13,11 +15,32 @@ export interface ReindexResult {
   readonly republished: number;
 }
 
+export interface ReindexFromArchiveDeps {
+  readonly archive: LogArchive;
+  readonly pipeline: LogPipeline;
+  readonly index: LogIndexMaintenance;
+  readonly clock: Clock;
+  readonly logger: AppLogger;
+}
+
+/**
+ * Rebuilds one closed UTC day of the read model: purge the day's documents, then republish the archive partition.
+ * The purge is what keeps the rebuild free of duplicates: _id dedup only works inside one backing index,
+ * and the data stream rolls over daily. The current day is refused because the archive is still growing.
+ */
 export class ReindexFromArchiveHandler {
-  constructor(private readonly deps: { readonly archive: LogArchive; readonly pipeline: LogPipeline }) {}
+  constructor(private readonly deps: ReindexFromArchiveDeps) {}
 
   async execute(command: ReindexFromArchiveCommand): Promise<ReindexResult> {
     assertCalendarDate(command.date);
+    const today = this.deps.clock.now().toISOString().slice(0, 10);
+    if (command.date >= today) {
+      throw new ApplicationError('INVALID_COMMAND', `day ${command.date} is still open; only days before ${today} (UTC) can be reindexed`);
+    }
+
+    const purged = await orUnavailable('READ_MODEL_UNAVAILABLE', 'read model is unavailable, retry the reindex later', () =>
+      this.deps.index.purgeReceivedOn(command.date),
+    );
     let republished = 0;
     let batch: LogEntry[] = [];
     const flush = async () => {
@@ -36,6 +59,7 @@ export class ReindexFromArchiveHandler {
       }
       if (batch.length > 0) await flush();
     });
+    this.deps.logger.info({ date: command.date, purged, republished }, 'reindex finished');
     return { republished };
   }
 }

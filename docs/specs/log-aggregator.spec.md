@@ -113,8 +113,10 @@ flowchart LR
 - `errorRate = (error + fatal) / total`, or `0` when `total = 0`.
 
 ### FR-08 — Reindexing from the archive
-- `POST /v1/admin/reindex { "date": "YYYY-MM-DD" }` rereads the day's partition and republishes it in batches of 500.
-- Idempotent: the ES document uses `log_id` as `_id` (`create` op), so duplicates are discarded.
+- `POST /v1/admin/reindex { "date": "YYYY-MM-DD" }` rebuilds a **closed** UTC day: it deletes from Elasticsearch every document whose `received_at` falls in `[day, day + 1)`, then rereads the day's archive partition and republishes it in batches of 500. The number of purged documents is logged; the response stays `{ republished }`.
+- The current UTC day and any future day are refused with `400 INVALID_COMMAND` (the day is still open, and its partition is still growing).
+- Running it again for the same day gives the same result: the purge removes what the previous run published. Inside a single backing index, the `create` op with `log_id` as `_id` also discards duplicates; across a daily rollover only the purge prevents them.
+- Read model unavailable during the purge → `503 READ_MODEL_UNAVAILABLE`, and nothing is republished.
 - Archive unreadable → `503 ARCHIVE_UNAVAILABLE`. Pipeline unreachable → `503 PIPELINE_UNAVAILABLE`; batches already published stay published, and the reindex can be run again.
 
 ### FR-09 — Health checks
@@ -213,7 +215,7 @@ flowchart LR
 - **ADR-02 — Object storage as the source of truth.** Cheap, durable and immutable, and it allows rebuilding ES (FR-08). Follows the wireframe order (store → index).
 - **ADR-03 — Logstash in front of ES** (required by the briefing). Decouples the service from ES, allows enrichment in filters, and buffers. Reads are eventually consistent (seconds).
 - **ADR-04 — Data stream + ILM** instead of a single index: automatic rollover and expiry.
-- **ADR-05 — Idempotency by `log_id`.** At-least-once delivery in the pipeline, with dedup by `_id` in ES (effective within the same backing index).
+- **ADR-05 — At-least-once delivery, bounded duplicates.** The pipeline is at-least-once. ES uses `log_id` as `_id` with the `create` op, which discards a redelivered document only while it lands in the same backing index (the data stream rolls over daily). Reindex (FR-08) does not rely on that dedup: it purges the day and then republishes it. Logstash runs with a persisted queue and a dead-letter queue, so events it has accepted survive a restart and documents ES refuses are kept for inspection. A client that retries an ingest after a lost `202` creates new entries with new `log_id`s: those duplicates are visible in both the archive and the index.
 - **ADR-06 — TypeScript ESM + Fastify + Vitest + Testcontainers.** Strong types at the boundaries. Integration tests run against real ES and MinIO, with no SDK mocks.
 - **ADR-07 — Custom shipper instead of Filebeat.** The API remains the single entry point, which preserves archive-before-index (FR-04): Filebeat has no generic HTTP output, and sending it straight to Logstash would bypass S3. The shipper is small, written in TypeScript, and testable with the same strategy.
 
@@ -235,6 +237,8 @@ Mandatory TDD cycle: red test → minimal implementation → green → refactor 
 | Risk | Mitigation |
 |------|------------|
 | Pipeline down → ES out of date | `indexing: deferred` + FR-08 (reindex) |
-| `_id` dedup does not cross a rollover | Reindex limited to the hot window; accepted and documented |
+| `_id` dedup does not cross a rollover | Reindex purges the day before republishing; only closed days can be reindexed |
+| Client retries after a lost `202` (at-least-once) | Accepted: the retried entries get new `log_id`s and appear twice; documented |
+| Logstash restart or ES rejecting a document | Persisted queue + dead-letter queue (`docker-compose.yml`); the archive remains the source for a rebuild |
 | Mapping field explosion | `dynamic: false` + `attributes` as `flattened` |
 | Logs containing PII | Out of scope for v1; extension point in a Logstash filter (masking) |
