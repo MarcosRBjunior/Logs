@@ -2,6 +2,9 @@ name: real-sources
 # Manual only: it clones five external repositories, so it stays out of the default CI.
 on: workflow_dispatch
 
+permissions:
+  contents: read
+
 jobs:
   real-sources:
     runs-on: ubuntu-latest

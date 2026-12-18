@@ -30,7 +30,7 @@ const BIBLIOTECA = `${HOST}:4106`;
 
 const REQUESTS: readonly TrafficRequest[] = [
   // FinanceIA: a known merchant is classified by rules; an unknown one falls back to the LLM, which fails
-  // without an API key and is logged as an error.
+  // without an API key, so the transaction is saved unclassified and flagged for review (still a 201).
   { api: 'financeia', method: 'GET', url: `${FINANCEIA}/health` },
   { api: 'financeia', method: 'GET', url: `${FINANCEIA}/classifications` },
   { api: 'financeia', method: 'GET', url: `${FINANCEIA}/metrics` },

@@ -39,7 +39,7 @@ services:
       DATABASE_URL: postgres://classificador:classificador@financeia-db:5432/classificador_transacoes
       PORT: '3000'
       CONFIDENCE_THRESHOLD: '0.80'
-      # Optional. Without a key the LLM fallback fails and those failures show up as error logs.
+      # Optional. Without a key the LLM fallback fails; the transaction is still saved, unclassified and flagged for review.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports: ['127.0.0.1:4101:3000']
     depends_on:

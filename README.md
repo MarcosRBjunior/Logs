@@ -100,7 +100,7 @@ The `real-sources` GitHub workflow runs the same steps on demand (`workflow_disp
 | [BibliotecaCrud](https://github.com/MarcosRBjunior/BibliotecaCrud) (Express + MongoDB) | `biblioteca-api` (web), `biblioteca-db` (database) | 127.0.0.1:4106 |
 
 Database schemas are created without manual steps: the Postgres containers run the projects' own SQL (`drizzle/`, `docker/init`, `scripts/init-db.sql`) from `docker-entrypoint-initdb.d`, the Go services migrate their tables on start, and `mapp-api` runs `prisma migrate deploy` and creates its read-only role before it starts. No database port is published on the host.
-FinanceIA reads `ANTHROPIC_API_KEY` from the environment when it is set. Without it, which is the intended mode here, transactions that the rules cannot classify fall back to the language model, the call fails, and the transaction is saved unclassified and flagged for review.
+FinanceIA reads an optional language-model API key from the environment; without one (the intended mode here), transactions that the rules cannot classify fall back to the language model, the call fails, and the transaction is saved unclassified and flagged for review.
 Mapp's dataset is filled by a sync job that is not run here, so its data routes answer with server errors and log them.
 Each source container has a `mem_limit` (64 to 384 MB) so the eleven containers fit next to the aggregator; on a machine with little memory, start the main stack without Kibana (`docker compose up -d --build app shipper`).
 Stop the sources with `docker compose -f sources/docker-compose.yml down -v`.
