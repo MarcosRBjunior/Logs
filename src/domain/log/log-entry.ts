@@ -37,6 +37,8 @@ export const MAX_ATTRIBUTES = 50;
 export const MAX_ATTRIBUTE_KEY_LENGTH = 64;
 export const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const TRACE_ID_PATTERN = /^[0-9a-f]{16,64}$/;
+const ISO_8601_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+const RESERVED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
 export class LogEntry {
   private constructor(private readonly props: LogEntryProps) {}
@@ -106,14 +108,29 @@ function parseMessage(raw: unknown): Result<{ text: string; truncated: boolean }
 
 function parseTimestamp(raw: unknown, now: Date): Result<Date, ValidationError> {
   if (raw === undefined) return ok(new Date(now));
-  const parsed = typeof raw === 'string' && raw.trim() !== '' ? new Date(raw) : new Date(Number.NaN);
-  if (Number.isNaN(parsed.getTime())) {
-    return err({ field: 'timestamp', code: 'INVALID_TIMESTAMP', message: 'timestamp must be an ISO-8601 string' });
+  const parsed = typeof raw === 'string' ? parseStrictIso8601(raw) : null;
+  if (parsed === null) {
+    return err({ field: 'timestamp', code: 'INVALID_TIMESTAMP', message: 'timestamp must be an ISO-8601 string with a zone' });
   }
   if (parsed.getTime() - now.getTime() > MAX_CLOCK_SKEW_MS) {
     return err({ field: 'timestamp', code: 'TIMESTAMP_IN_FUTURE', message: 'timestamp is more than 5 minutes in the future' });
   }
   return ok(parsed);
+}
+
+// Strict ISO-8601 with a mandatory zone. The calendar date must round-trip (rejects 2026-02-31).
+function parseStrictIso8601(raw: string): Date | null {
+  const match = ISO_8601_PATTERN.exec(raw);
+  if (match === null) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const calendar = new Date(0);
+  calendar.setUTCFullYear(year, month - 1, day);
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return null;
+  return parsed;
 }
 
 function parseTraceId(raw: unknown): Result<string | null, ValidationError> {
@@ -137,8 +154,8 @@ function parseAttributes(raw: unknown): Result<Attributes, ValidationError[]> {
   const errors: ValidationError[] = [];
   const attributes: Record<string, AttributeValue> = {};
   for (const [key, value] of entries) {
-    if (key.length === 0 || key.length > MAX_ATTRIBUTE_KEY_LENGTH) {
-      errors.push({ field: `attributes.${key}`, code: 'INVALID_ATTRIBUTE_KEY', message: `keys must have 1-${MAX_ATTRIBUTE_KEY_LENGTH} characters` });
+    if (key.length === 0 || key.length > MAX_ATTRIBUTE_KEY_LENGTH || RESERVED_ATTRIBUTE_KEYS.has(key)) {
+      errors.push({ field: `attributes.${key}`, code: 'INVALID_ATTRIBUTE_KEY', message: `keys must have 1-${MAX_ATTRIBUTE_KEY_LENGTH} characters and not be a reserved name` });
     } else if (typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
       attributes[key] = value;
     } else {

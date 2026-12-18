@@ -105,3 +105,30 @@ describe('LogEntry.restore', () => {
     expect(restored.source).toEqual({ type: 'web', name: 'url1' });
   });
 });
+
+describe('LogEntry.create strict input rules (fix round 1)', () => {
+  it.each<[string]>([
+    ['2026-12-16 11:00'],
+    ['2026-12-16T11:00:00'],
+    ['2026-02-31T00:00:00Z'],
+    ['Dec 5 2026'],
+    ['12'],
+  ])('[FR-02] rejects non-strict ISO-8601 or impossible timestamp %p', (timestamp) => {
+    expect(errorsOf({ ...VALID, timestamp })).toEqual([expect.objectContaining({ field: 'timestamp', code: 'INVALID_TIMESTAMP' })]);
+  });
+
+  it('[FR-02] accepts an ISO-8601 timestamp with a numeric offset and converts it to the same instant', () => {
+    expect(propsOf({ ...VALID, timestamp: '2026-12-16T13:00:00+02:00' }).timestamp).toEqual(new Date('2026-12-16T11:00:00.000Z'));
+  });
+
+  it('[FR-02] accepts a fractional-second timestamp with Z', () => {
+    expect(propsOf({ ...VALID, timestamp: '2026-12-16T11:59:30.123Z' }).timestamp).toEqual(new Date('2026-12-16T11:59:30.123Z'));
+  });
+
+  it.each<[string]>([['__proto__'], ['constructor'], ['prototype']])('[FR-02] rejects reserved attribute key %p', (key) => {
+    const attributes = JSON.parse(`{"${key}":"x"}`) as Record<string, unknown>;
+    expect(errorsOf({ ...VALID, attributes })).toEqual([
+      expect.objectContaining({ field: `attributes.${key}`, code: 'INVALID_ATTRIBUTE_KEY' }),
+    ]);
+  });
+});
