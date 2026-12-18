@@ -4,6 +4,7 @@
 # Docker socket, so no network is shared with the aggregator. Databases publish no host port; the APIs
 # listen on 127.0.0.1 only. No service uses `tty: true`: the shipper needs the multiplexed log stream.
 # mem_limit values keep the eleven containers small enough to run next to the aggregator stack.
+# Images are pinned by version and digest (here and in sources/docker/*/Dockerfile), so a rebuild is reproducible.
 name: log-sources
 
 x-postgres-healthcheck: &postgres-healthcheck
@@ -17,7 +18,7 @@ x-postgres-healthcheck: &postgres-healthcheck
 services:
   # --- FinanceIA (Fastify + Drizzle + Postgres) ---
   financeia-db:
-    image: postgres:16-alpine
+    image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
     environment:
       POSTGRES_USER: classificador
       POSTGRES_PASSWORD: classificador
@@ -51,7 +52,7 @@ services:
 
   # --- Teste_E2E: livraria (Express 5 + knex + Postgres) ---
   livraria-db:
-    image: postgres:18-alpine
+    image: postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -81,7 +82,7 @@ services:
 
   # --- MicroservicoGo: notas fiscais (Go estoque + faturamento + Postgres) ---
   notas-db:
-    image: postgres:16-alpine
+    image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -135,7 +136,7 @@ services:
 
   # --- Mapp (Express + Prisma + Postgres) ---
   mapp-db:
-    image: postgres:18-alpine
+    image: postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
     environment:
       POSTGRES_USER: mapp
       POSTGRES_PASSWORD: mapp
@@ -170,7 +171,7 @@ services:
 
   # --- BibliotecaCrud (Express + Mongoose + MongoDB) ---
   biblioteca-db:
-    image: mongo:7
+    image: mongo:7.0.43@sha256:1f995ad6fdb93244a1addab1b58f934a0bc2f5643c38e02f5e9d7f0c7d227a7b
     # Smallest WiredTiger cache MongoDB accepts, to fit the memory limit.
     command: ['--wiredTigerCacheSizeGB', '0.25']
     healthcheck:

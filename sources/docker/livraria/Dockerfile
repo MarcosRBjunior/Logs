@@ -1,6 +1,6 @@
 # Teste_E2E livraria API (Express 5 + knex). Build context: sources/repos/Teste_E2E.
 # Plain JavaScript, no build step. The schema comes from docker/init, mounted in the database container.
-FROM node:22-alpine
+FROM node:22.24.0-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
