@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RetryableError, withRetry } from './retry.js';
 
 describe('withRetry', () => {
@@ -25,5 +25,26 @@ describe('withRetry', () => {
     await expect(
       withRetry(async () => Promise.reject(new RetryableError('503')), { baseDelayMs: 1, maxDelayMs: 1, shouldStop: () => true }),
     ).rejects.toThrow('503');
+  });
+
+  it('[FR-11] wakes the backoff sleep when the signal aborts, then makes one last attempt', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    let attempts = 0;
+    const promise = withRetry(
+      async () => {
+        attempts += 1;
+        throw new RetryableError('503');
+      },
+      { baseDelayMs: 30_000, maxDelayMs: 30_000, signal: controller.signal, shouldStop: () => controller.signal.aborted },
+    );
+    const settled = promise.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempts).toBe(1);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempts).toBe(2);
+    await expect(settled).resolves.toBeInstanceOf(RetryableError);
+    vi.useRealTimers();
   });
 });

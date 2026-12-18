@@ -22,6 +22,7 @@ export interface AggregatorSinkOptions {
   readonly apiKey: string;
   readonly fetchImpl?: typeof fetch;
   readonly timeoutMs?: number;
+  readonly onWarn?: (message: string) => void;
 }
 
 export class AggregatorSink {
@@ -43,9 +44,25 @@ export class AggregatorSink {
     } catch (cause) {
       throw new RetryableError('aggregator unreachable', { cause });
     }
-    if (response.status === 202) return (await response.json()) as IngestResponse;
-    const body = await response.text();
+    if (response.status === 202) return this.readAccepted(response, entries.length);
+    let body: string;
+    try {
+      body = await response.text();
+    } catch (cause) {
+      if (response.status === 429 || response.status >= 500) throw new RetryableError(`aggregator answered ${response.status}`, { cause });
+      body = '';
+    }
     if (response.status === 429 || response.status >= 500) throw new RetryableError(`aggregator answered ${response.status}: ${body}`);
     throw new NonRetryableError(response.status, `aggregator rejected the batch (${response.status}): ${body}`);
+  }
+
+  /** The batch is already accepted; an unreadable body must not make the shipper send it again. */
+  private async readAccepted(response: Response, count: number): Promise<IngestResponse> {
+    try {
+      return (await response.json()) as IngestResponse;
+    } catch {
+      this.opts.onWarn?.('aggregator accepted the batch but its response body was unreadable');
+      return { accepted: count, rejected: [], indexing: 'unknown' };
+    }
   }
 }

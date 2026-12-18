@@ -11,12 +11,24 @@ export interface RetryOptions {
   readonly sleep?: (ms: number) => Promise<void>;
   readonly onRetry?: (error: unknown, delayMs: number) => void;
   readonly shouldStop?: () => boolean;
+  /** Wakes the backoff sleep early; the loop then makes one more attempt (shouldStop decides if it is the last). */
+  readonly signal?: AbortSignal;
 }
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const abortableSleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
 
 export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions): Promise<T> {
-  const sleep = opts.sleep ?? defaultSleep;
+  const sleep = opts.sleep ?? ((ms: number) => abortableSleep(ms, opts.signal));
   let delay = opts.baseDelayMs;
   for (;;) {
     try {

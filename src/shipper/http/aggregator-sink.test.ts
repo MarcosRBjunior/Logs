@@ -35,4 +35,24 @@ describe('AggregatorSink', () => {
   it.each([400, 401, 413])('[FR-11] treats %i as non-retryable', async (status) => {
     await expect(sinkReturning(new Response('{}', { status })).sink.send([entry])).rejects.toBeInstanceOf(NonRetryableError);
   });
+
+  it('[FR-11] keeps a 5xx retryable when its body cannot be read', async () => {
+    const broken = new Response(new ReadableStream({ pull: (c) => c.error(new Error('reset')) }), { status: 503 });
+    await expect(sinkReturning(broken).sink.send([entry])).rejects.toBeInstanceOf(RetryableError);
+  });
+
+  it('[FR-11] treats a 202 with an unparsable body as accepted and warns instead of retrying', async () => {
+    const warnings: string[] = [];
+    const calls: unknown[] = [];
+    const fetchImpl = (async () => (calls.push(1), new Response('not json', { status: 202 }))) as unknown as typeof fetch;
+    const sink = new AggregatorSink({
+      baseUrl: 'http://app:3000',
+      apiKey: 'key-0123456789abcdef',
+      fetchImpl,
+      onWarn: (msg) => warnings.push(msg),
+    });
+    await expect(sink.send([entry, entry])).resolves.toEqual({ accepted: 2, rejected: [], indexing: 'unknown' });
+    expect(calls).toHaveLength(1);
+    expect(warnings).toHaveLength(1);
+  });
 });

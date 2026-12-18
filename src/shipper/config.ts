@@ -18,6 +18,9 @@ export const MAX_BATCH_BYTES = 4 * 1024 * 1024 - 1;
 
 export const RETRY_BACKOFF = { baseDelayMs: 1_000, maxDelayMs: 30_000 } as const;
 
+/** Final flush budget on SIGTERM; compose's default stop grace period is 10 s. */
+export const SHUTDOWN_DEADLINE_MS = 8_000;
+
 /** Serialized UTF-8 size of an entry, as it will travel in the request body. */
 export const entrySizeBytes = (entry: unknown): number => Buffer.byteLength(JSON.stringify(entry));
 
