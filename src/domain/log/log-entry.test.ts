@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import { LogEntry, MAX_ATTRIBUTES, MAX_MESSAGE_BYTES, type RawLogInput } from './log-entry.js';
+
+const NOW = new Date('2026-12-16T12:00:00.000Z');
+const VALID: RawLogInput = { message: 'GET /checkout 500', source: { type: 'web', name: 'url1' } };
+
+function propsOf(raw: RawLogInput) {
+  const result = LogEntry.create(raw, { id: 'id-1', now: NOW });
+  if (!result.ok) throw new Error(`expected success, got ${JSON.stringify(result.error)}`);
+  return result.value.toProps();
+}
+
+function errorsOf(raw: RawLogInput) {
+  const result = LogEntry.create(raw, { id: 'id-1', now: NOW });
+  if (result.ok) throw new Error('expected validation failure');
+  return result.error;
+}
+
+describe('LogEntry.create', () => {
+  it('[FR-02] applies defaults: level info, timestamp = receivedAt, no trace, no attributes', () => {
+    expect(propsOf(VALID)).toEqual({
+      id: 'id-1',
+      timestamp: NOW,
+      receivedAt: NOW,
+      level: 'info',
+      source: { type: 'web', name: 'url1' },
+      message: 'GET /checkout 500',
+      traceId: null,
+      attributes: {},
+      truncated: false,
+    });
+  });
+
+  it('[FR-02] keeps a past timestamp and normalizes the level alias', () => {
+    const props = propsOf({ ...VALID, timestamp: '2026-12-16T11:59:00.000Z', level: 'WARNING' });
+    expect(props.timestamp).toEqual(new Date('2026-12-16T11:59:00.000Z'));
+    expect(props.level).toBe('warn');
+  });
+
+  it('[FR-02] tolerates up to 5 minutes of clock skew and rejects beyond it', () => {
+    expect(propsOf({ ...VALID, timestamp: '2026-12-16T12:05:00.000Z' }).timestamp).toEqual(new Date('2026-12-16T12:05:00.000Z'));
+    expect(errorsOf({ ...VALID, timestamp: '2026-12-16T12:05:00.001Z' })).toEqual([
+      expect.objectContaining({ field: 'timestamp', code: 'TIMESTAMP_IN_FUTURE' }),
+    ]);
+  });
+
+  it.each<[unknown]>([['not a date'], [''], [1734350400000]])('[FR-02] rejects unparseable timestamp %p', (timestamp) => {
+    expect(errorsOf({ ...VALID, timestamp })).toEqual([expect.objectContaining({ field: 'timestamp', code: 'INVALID_TIMESTAMP' })]);
+  });
+
+  it.each<[unknown]>([[''], ['   '], [42], [undefined]])('[FR-02] requires a non-empty string message (%p)', (message) => {
+    expect(errorsOf({ ...VALID, message })).toEqual([expect.objectContaining({ field: 'message', code: 'MESSAGE_REQUIRED' })]);
+  });
+
+  it('[FR-02] truncates messages above 32 KiB without leaving a broken multi-byte character', () => {
+    const message = 'a' + 'é'.repeat(MAX_MESSAGE_BYTES); // odd byte boundary forces a split inside "é"
+    const props = propsOf({ ...VALID, message });
+    expect(props.truncated).toBe(true);
+    expect(new TextEncoder().encode(props.message).byteLength).toBeLessThanOrEqual(MAX_MESSAGE_BYTES);
+    expect(props.message).not.toContain('\uFFFD');
+    expect(props.message.startsWith('aé')).toBe(true);
+  });
+
+  it('[FR-02] normalizes a valid trace id and rejects malformed ones', () => {
+    expect(propsOf({ ...VALID, traceId: '4BF92F3577B34DA6A3CE929D0E0E4736' }).traceId).toBe('4bf92f3577b34da6a3ce929d0e0e4736');
+    expect(errorsOf({ ...VALID, traceId: 'xyz' })).toEqual([expect.objectContaining({ field: 'traceId', code: 'INVALID_TRACE_ID' })]);
+  });
+
+  it('[FR-02] accepts primitive attributes', () => {
+    expect(propsOf({ ...VALID, attributes: { status: 500, path: '/checkout', cached: false } }).attributes).toEqual({
+      status: 500,
+      path: '/checkout',
+      cached: false,
+    });
+  });
+
+  it('[FR-02] rejects non-primitive, non-finite and overly long attribute entries', () => {
+    const errors = errorsOf({ ...VALID, attributes: { nested: { a: 1 }, nan: Number.NaN, list: [1], ['k'.repeat(65)]: 'x' } });
+    expect(errors.map((e) => e.code).sort()).toEqual([
+      'INVALID_ATTRIBUTE_KEY',
+      'INVALID_ATTRIBUTE_VALUE',
+      'INVALID_ATTRIBUTE_VALUE',
+      'INVALID_ATTRIBUTE_VALUE',
+    ]);
+  });
+
+  it('[FR-02] rejects attributes that are not an object or have too many keys', () => {
+    expect(errorsOf({ ...VALID, attributes: ['a'] })).toEqual([expect.objectContaining({ code: 'INVALID_ATTRIBUTES' })]);
+    const many = Object.fromEntries(Array.from({ length: MAX_ATTRIBUTES + 1 }, (_, i) => [`k${i}`, i]));
+    expect(errorsOf({ ...VALID, attributes: many })).toEqual([expect.objectContaining({ code: 'TOO_MANY_ATTRIBUTES' })]);
+  });
+
+  it('[FR-03] collects every validation error of an entry at once', () => {
+    expect(errorsOf({}).map((e) => e.field)).toEqual(['message', 'source.type', 'source.name']);
+  });
+});
+
+describe('LogEntry.restore', () => {
+  it('rebuilds an entry from persisted props without re-validating', () => {
+    const props = propsOf(VALID);
+    const restored = LogEntry.restore(props);
+    expect(restored.toProps()).toEqual(props);
+    expect(restored.id).toBe('id-1');
+    expect(restored.receivedAt).toEqual(NOW);
+    expect(restored.source).toEqual({ type: 'web', name: 'url1' });
+  });
+});
