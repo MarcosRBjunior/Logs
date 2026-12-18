@@ -26,16 +26,17 @@ export class ElasticsearchLogReadModel implements LogReadModel {
     const response = await this.client.search<LogDocument>({
       index: this.index,
       ignore_unavailable: true,
-      size: c.size,
+      size: c.size + 1, // one extra hit tells us whether another page exists
       track_total_hits: false,
       query: buildFilterQuery(c),
       sort: [{ '@timestamp': { order: 'desc' } }, { log_id: { order: 'desc' } }],
       ...(c.cursor ? { search_after: decodeCursor(c.cursor) } : {}),
     });
-    const hits = response.hits.hits;
+    const allHits = response.hits.hits;
+    const hits = allHits.slice(0, c.size);
     const items = hits.flatMap((hit) => (hit._source ? [toLogView(hit._source)] : []));
     const last = hits.at(-1);
-    const nextCursor = hits.length === c.size && last?.sort ? encodeCursor(last.sort) : null;
+    const nextCursor = allHits.length > c.size && last?.sort ? encodeCursor(last.sort) : null;
     return { items, nextCursor };
   }
 

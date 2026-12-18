@@ -38,7 +38,7 @@ describe('cursor', () => {
     expect(decodeCursor(encodeCursor([1765886400000, 'abc']))).toEqual([1765886400000, 'abc']);
   });
 
-  it.each(['not-base64-json', encodeCursor([1]), encodeCursor([{}, 'x'])])('[FR-06] rejects malformed cursor %s', (cursor) => {
+  it.each(['not-base64-json', encodeCursor([1]), encodeCursor([{}, 'x']), encodeCursor(['x', 'y'])])('[FR-06] rejects malformed cursor %s', (cursor) => {
     expect(() => decodeCursor(cursor)).toThrow(expect.objectContaining({ code: 'INVALID_QUERY' }));
   });
 });

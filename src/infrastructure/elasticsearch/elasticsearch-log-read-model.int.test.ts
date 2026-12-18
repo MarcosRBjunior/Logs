@@ -99,6 +99,15 @@ describe('ElasticsearchLogReadModel.search', () => {
     expect(second.nextCursor).toBeNull();
   });
 
+  it('[FR-06] returns a null cursor on the last page when the total is a multiple of size', async () => {
+    const first = await readModel.search(criteria({ size: 2 }));
+    expect(first.items.map((i) => i.id)).toEqual(['a4', 'a3']);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await readModel.search(criteria({ size: 2, cursor: first.nextCursor }));
+    expect(second.items.map((i) => i.id)).toEqual(['a2', 'a1']);
+    expect(second.nextCursor).toBeNull();
+  });
+
   it('[FR-06] returns an empty page when the index does not exist yet', async () => {
     const empty = new ElasticsearchLogReadModel(client, 'logs-aggregator-missing');
     expect(await empty.search(criteria())).toEqual({ items: [], nextCursor: null });

@@ -30,7 +30,7 @@ export function encodeCursor(sort: readonly unknown[]): string {
 export function decodeCursor(cursor: string): estypes.SortResults {
   try {
     const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    if (Array.isArray(value) && value.length === 2 && value.every((v) => typeof v === 'string' || typeof v === 'number')) {
+    if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'number' && typeof value[1] === 'string') {
       return value as estypes.SortResults;
     }
   } catch {
