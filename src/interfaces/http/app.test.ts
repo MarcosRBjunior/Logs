@@ -67,6 +67,15 @@ describe('authentication and tracing', () => {
     assertMatchesSchema('Error', res.json());
   });
 
+  it.each([
+    ['GET', '/%76%31/logs'],
+    ['POST', '/%76%31/admin/reindex'],
+  ] as const)('[NFR-01] rejects percent-encoded /v1 path %s %s without a key', async (method, url) => {
+    const res = await setup().app.inject({ method, url, payload: method === 'POST' ? { date: '2026-12-16' } : undefined });
+    expect(res.statusCode).toBe(401);
+    assertMatchesSchema('Error', res.json());
+  });
+
   it('[NFR-05] echoes the incoming x-request-id or generates one', async () => {
     const { app } = setup();
     const echoed = await app.inject({ method: 'GET', url: '/health/live', headers: { 'x-request-id': 'req-123' } });
@@ -151,6 +160,12 @@ describe('GET /v1/logs', () => {
     expect(res.statusCode).toBe(200);
     assertMatchesSchema('SearchPage', res.json());
     expect(readModel.lastSearch).toMatchObject({ text: 'boom', levels: ['error', 'warn'], sourceTypes: ['web'], sourceNames: ['url1', 'url2'], size: 10 });
+  });
+
+  it.each(['size=abc', 'size=', 'size=1.5'])('[FR-06] answers 400 with a contract Error for non-integer %s', async (qs) => {
+    const res = await setup().app.inject({ method: 'GET', url: `/v1/logs?${qs}`, headers: AUTH });
+    expect(res.statusCode).toBe(400);
+    assertMatchesSchema('Error', res.json());
   });
 
   it('[FR-06] answers 400 INVALID_QUERY for invalid filters', async () => {

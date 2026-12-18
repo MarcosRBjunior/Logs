@@ -27,7 +27,7 @@ const StatsParams = z.object({
 });
 
 export function registerQueryRoutes(app: FastifyInstance, deps: Pick<HttpDeps, 'search' | 'stats'>): void {
-  app.get('/v1/logs', async (request) => {
+  app.get('/logs', async (request) => {
     const p = SearchParams.parse(request.query);
     return deps.search.execute({
       text: p.q,
@@ -42,7 +42,7 @@ export function registerQueryRoutes(app: FastifyInstance, deps: Pick<HttpDeps, '
     });
   });
 
-  app.get('/v1/logs/stats', async (request) => {
+  app.get('/logs/stats', async (request) => {
     const p = StatsParams.parse(request.query);
     return deps.stats.execute({ from: p.from, to: p.to, interval: p.interval, sourceNames: p.source });
   });

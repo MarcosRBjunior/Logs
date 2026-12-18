@@ -19,14 +19,20 @@ export function buildApp(deps: HttpDeps): FastifyInstance {
   };
   const app: FastifyInstance = deps.logger ? Fastify({ ...options, loggerInstance: deps.logger }) : Fastify(options);
 
-  app.addHook('onRequest', apiKeyGuard(deps.apiKeys));
   app.addHook('onSend', async (request, reply) => {
     reply.header('x-request-id', request.id);
   });
   app.setErrorHandler(errorHandler);
 
   registerHealthRoutes(app, deps);
-  registerIngestRoutes(app, deps);
-  registerQueryRoutes(app, deps);
+  // Auth is scoped by plugin encapsulation, not by URL matching (raw URLs may be percent-encoded).
+  app.register(
+    async (v1) => {
+      v1.addHook('onRequest', apiKeyGuard(deps.apiKeys));
+      registerIngestRoutes(v1, deps);
+      registerQueryRoutes(v1, deps);
+    },
+    { prefix: '/v1' },
+  );
   return app;
 }
