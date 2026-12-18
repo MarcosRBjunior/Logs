@@ -85,4 +85,17 @@ describe('Delivery shutdown', () => {
     await expect(delivery.shutdown()).resolves.toBe(0);
     expect(logs.some((l) => l.level === 'warn' && l.msg.includes('rejected'))).toBe(true);
   });
+
+  it('[FR-11] does not count a batch the aggregator refused (4xx) again as undelivered at shutdown', async () => {
+    vi.useFakeTimers();
+    const { delivery, logs } = setup(async () => {
+      throw new Error('aggregator rejected the batch (400)');
+    });
+    delivery.add(entry(1));
+    delivery.add(entry(2));
+    await vi.advanceTimersByTimeAsync(1000); // interval flush: the batch is refused and dropped through onError
+    expect(logs.filter((l) => l.msg === 'batch dropped')).toHaveLength(1);
+    await expect(delivery.shutdown()).resolves.toBe(0);
+    expect(logs.some((l) => l.msg.includes('undelivered'))).toBe(false);
+  });
 });

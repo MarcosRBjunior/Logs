@@ -1,5 +1,5 @@
 import { Batcher, type BatcherOptions } from './batcher.js';
-import { withRetry } from './retry.js';
+import { RetryableError, withRetry } from './retry.js';
 import type { ShipperLogger } from './shipper-service.js';
 import type { ShipperEntry } from './types.js';
 
@@ -24,6 +24,7 @@ export class Delivery {
   private added = 0;
   private delivered = 0;
   private overflowed = 0;
+  private refused = 0;
 
   constructor(private readonly opts: DeliveryOptions) {
     const { logger } = opts;
@@ -43,6 +44,9 @@ export class Delivery {
         }
       },
       onError: (err, batch) => {
+        // A retryable failure only escapes withRetry at shutdown: those entries are reported as undelivered there.
+        // Anything else is a final refusal (4xx), already logged here and not counted a second time.
+        if (!(err instanceof RetryableError)) this.refused += batch.length;
         logger.error({ err, size: batch.length }, 'batch dropped');
       },
       onDrop: (count) => {
@@ -69,7 +73,7 @@ export class Delivery {
     });
     await Promise.race([this.batcher.close(), deadline]);
     clearTimeout(timer);
-    const undelivered = this.added - this.delivered - this.overflowed;
+    const undelivered = this.added - this.delivered - this.overflowed - this.refused;
     if (undelivered > 0) this.opts.logger.error({ undelivered }, 'shutdown finished with undelivered entries');
     else this.opts.logger.info({}, 'all pending entries delivered');
     return undelivered;
