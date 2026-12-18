@@ -7,6 +7,9 @@ import { fromLogDocument, toLogDocument } from '../serialization/log-document.js
 
 const dayOf = (date: Date): string => date.toISOString().slice(0, 10);
 
+/** PutObject requests in flight per append. A batch spanning many sources must not open one socket per partition. */
+export const MAX_CONCURRENT_PUTS = 4;
+
 export interface S3LogArchiveOptions {
   /** Keys per ListObjectsV2 page; undefined keeps the service default (1000 on AWS). */
   readonly listPageSize?: number;
@@ -30,7 +33,20 @@ export class S3LogArchive implements LogArchive {
       if (group) group.push(entry);
       else partitions.set(partition, [entry]);
     }
-    await Promise.all([...partitions].map(([partition, group]) => this.putPartition(partition, group)));
+    const pending = [...partitions];
+    let failed = false;
+    const worker = async () => {
+      // Workers share one queue; after the first failure they stop taking new partitions and append rejects.
+      for (let next = pending.shift(); next && !failed; next = pending.shift()) {
+        try {
+          await this.putPartition(...next);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_PUTS, pending.length) }, worker));
   }
 
   async *read(date: string): AsyncIterable<LogEntry> {
