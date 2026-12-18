@@ -3,7 +3,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import type { LogArchive } from '../../application/ports/log-archive.js';
 import type { IdGenerator } from '../../application/ports/system.js';
 import type { LogEntry } from '../../domain/log/log-entry.js';
-import { fromLogDocument, type LogDocument, toLogDocument } from '../serialization/log-document.js';
+import { fromLogDocument, toLogDocument } from '../serialization/log-document.js';
 
 const dayOf = (date: Date): string => date.toISOString().slice(0, 10);
 
@@ -50,7 +50,7 @@ export class S3LogArchive implements LogArchive {
         if (!response.Body) continue;
         const text = gunzipSync(await response.Body.transformToByteArray()).toString('utf8');
         for (const line of text.split('\n')) {
-          if (line.length > 0) yield fromLogDocument(JSON.parse(line) as LogDocument);
+          if (line.length > 0) yield fromLogDocument(JSON.parse(line));
         }
       }
       continuationToken = page.NextContinuationToken;

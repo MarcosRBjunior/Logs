@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SearchCriteria } from '../../application/ports/log-read-model.js';
 import type { LogEntry, RawLogInput } from '../../domain/log/log-entry.js';
 import { aLogEntry } from '../../../test/builders/log-entry.builder.js';
-import { toLogDocument } from '../serialization/log-document.js';
+import { CorruptLogDocumentError, toLogDocument } from '../serialization/log-document.js';
 import { ElasticsearchLogIndexMaintenance } from './elasticsearch-log-index-maintenance.js';
 import { ElasticsearchLogReadModel } from './elasticsearch-log-read-model.js';
 import { DATA_STREAM, ensureSchema, ILM_POLICY, INDEX_TEMPLATE } from './schema.js';
@@ -150,6 +150,15 @@ describe('attribute values', () => {
     const page = await readModel.search(criteria({ text: 'oversized', from: at(400), to: at(600) }));
     expect(page.items.map((i) => i.id)).toEqual(['big-attr']);
     expect(page.items[0]?.attributes.body).toBe(big);
+  });
+});
+
+describe('corrupt documents', () => {
+  it('[FR-06] makes the search fail instead of returning a half-decoded document', async () => {
+    const day = new Date('2026-12-20T00:00:00.000Z');
+    const doc = { ...toLogDocument(aLogEntry({ id: 'corrupt', now: day, timestamp: day.toISOString() })), level: 'loud' };
+    await client.create({ index: DATA_STREAM, id: 'corrupt', document: doc, refresh: 'wait_for' });
+    await expect(readModel.search(criteria({ from: day, to: new Date(day.getTime() + 60_000) }))).rejects.toBeInstanceOf(CorruptLogDocumentError);
   });
 });
 
