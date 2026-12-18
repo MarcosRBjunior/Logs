@@ -1,0 +1,213 @@
+openapi: 3.1.0
+info:
+  title: Log Aggregator API
+  version: 1.0.0
+  description: Contract of the log aggregator microservice. See docs/specs/log-aggregator.spec.md.
+security:
+  - apiKey: []
+components:
+  securitySchemes:
+    apiKey: { type: apiKey, in: header, name: x-api-key }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: {}
+    ValidationError:
+      type: object
+      additionalProperties: false
+      required: [field, code, message]
+      properties:
+        field: { type: string }
+        code: { type: string }
+        message: { type: string }
+    RawLogInput:
+      type: object
+      properties:
+        timestamp: { type: string, format: date-time }
+        level: { type: string, examples: [info, warning, error] }
+        source:
+          type: object
+          properties:
+            type: { type: string, enum: [web, database, application] }
+            name: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,63}$' }
+        message: { type: string, maxLength: 32768 }
+        traceId: { type: string }
+        attributes:
+          type: object
+          maxProperties: 50
+          additionalProperties: { type: [string, number, boolean] }
+    IngestRequest:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          maxItems: 1000
+          items: { $ref: '#/components/schemas/RawLogInput' }
+    IngestResult:
+      type: object
+      additionalProperties: false
+      required: [accepted, rejected, indexing]
+      properties:
+        accepted: { type: integer, minimum: 0 }
+        rejected:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [index, errors]
+            properties:
+              index: { type: integer, minimum: 0 }
+              errors: { type: array, items: { $ref: '#/components/schemas/ValidationError' } }
+        indexing: { type: string, enum: [queued, deferred, none] }
+    ReindexRequest:
+      type: object
+      required: [date]
+      properties:
+        date: { type: string, pattern: '^\d{4}-\d{2}-\d{2}$' }
+    ReindexResult:
+      type: object
+      additionalProperties: false
+      required: [republished]
+      properties:
+        republished: { type: integer, minimum: 0 }
+    LogView:
+      type: object
+      additionalProperties: false
+      required: [id, timestamp, receivedAt, level, source, message, traceId, attributes, truncated]
+      properties:
+        id: { type: string }
+        timestamp: { type: string }
+        receivedAt: { type: string }
+        level: { type: string, enum: [trace, debug, info, warn, error, fatal] }
+        source:
+          type: object
+          additionalProperties: false
+          required: [type, name]
+          properties:
+            type: { type: string, enum: [web, database, application] }
+            name: { type: string }
+        message: { type: string }
+        traceId: { type: [string, 'null'] }
+        attributes:
+          type: object
+          additionalProperties: { type: [string, number, boolean] }
+        truncated: { type: boolean }
+    SearchPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LogView' } }
+        nextCursor: { type: [string, 'null'] }
+    LogStats:
+      type: object
+      additionalProperties: false
+      required: [total, errorRate, byLevel, bySource, histogram]
+      properties:
+        total: { type: integer, minimum: 0 }
+        errorRate: { type: number, minimum: 0, maximum: 1 }
+        byLevel:
+          type: object
+          additionalProperties: false
+          required: [trace, debug, info, warn, error, fatal]
+          properties:
+            trace: { type: integer }
+            debug: { type: integer }
+            info: { type: integer }
+            warn: { type: integer }
+            error: { type: integer }
+            fatal: { type: integer }
+        bySource:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, count]
+            properties:
+              name: { type: string }
+              count: { type: integer }
+        histogram:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [start, count, errors]
+            properties:
+              start: { type: string }
+              count: { type: integer }
+              errors: { type: integer }
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, unavailable] }
+paths:
+  /v1/logs:
+    post:
+      summary: Ingest a batch of logs (FR-01..FR-05)
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/IngestRequest' } }
+      responses:
+        '202': { description: Accepted, content: { application/json: { schema: { $ref: '#/components/schemas/IngestResult' } } } }
+        '400': { description: Empty batch or invalid body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Missing or invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: Batch or body too large, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Archive unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    get:
+      summary: Search logs (FR-06)
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 512 } }
+        - { name: level, in: query, description: CSV of levels, schema: { type: string } }
+        - { name: sourceType, in: query, description: CSV of types, schema: { type: string } }
+        - { name: source, in: query, description: CSV of source names, schema: { type: string } }
+        - { name: traceId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Page of results, content: { application/json: { schema: { $ref: '#/components/schemas/SearchPage' } } } }
+        '400': { description: Invalid query, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /v1/logs/stats:
+    get:
+      summary: Aggregated statistics (FR-07)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: interval, in: query, schema: { type: string, enum: [1m, 5m, 1h, 1d], default: 1h } }
+        - { name: source, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Statistics, content: { application/json: { schema: { $ref: '#/components/schemas/LogStats' } } } }
+        '400': { description: Invalid query, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /v1/admin/reindex:
+    post:
+      summary: Republish a daily archive partition (FR-08)
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/ReindexRequest' } }
+      responses:
+        '200': { description: Republished, content: { application/json: { schema: { $ref: '#/components/schemas/ReindexResult' } } } }
+        '400': { description: Invalid date, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /health/live:
+    get:
+      security: []
+      responses:
+        '200': { description: Alive, content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
+  /health/ready:
+    get:
+      security: []
+      responses:
+        '200': { description: Ready, content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
+        '503': { description: Elasticsearch unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
