@@ -1,0 +1,172 @@
+import type { FastifyInstance } from 'fastify';
+import { afterEach, describe, expect, it } from 'vitest';
+import { assertMatchesSchema } from '../../../test/contract/openapi.js';
+import {
+  emptyCounts,
+  FixedClock,
+  InMemoryLogArchive,
+  InMemoryLogPipeline,
+  SequentialIds,
+  SpyLogger,
+  StubLogReadModel,
+} from '../../../test/fakes/ports.js';
+import { IngestLogsHandler } from '../../application/commands/ingest-logs.js';
+import { ReindexFromArchiveHandler } from '../../application/commands/reindex-from-archive.js';
+import { GetLogStatsHandler } from '../../application/queries/get-log-stats.js';
+import { SearchLogsHandler } from '../../application/queries/search-logs.js';
+import { BODY_LIMIT_BYTES, buildApp } from './app.js';
+
+const KEY = 'test-key-0123456789';
+const AUTH = { 'x-api-key': KEY };
+const NOW = new Date('2026-12-16T12:00:00.000Z');
+const apps: FastifyInstance[] = [];
+
+function setup(options: { ready?: boolean } = {}) {
+  const archive = new InMemoryLogArchive();
+  const pipeline = new InMemoryLogPipeline();
+  const readModel = new StubLogReadModel();
+  const clock = new FixedClock(NOW);
+  const app = buildApp({
+    ingest: new IngestLogsHandler({ archive, pipeline, clock, ids: new SequentialIds(), logger: new SpyLogger() }),
+    reindex: new ReindexFromArchiveHandler({ archive, pipeline }),
+    search: new SearchLogsHandler({ readModel, clock }),
+    stats: new GetLogStatsHandler({ readModel, clock }),
+    readiness: async () => options.ready ?? true,
+    apiKeys: [KEY],
+  });
+  apps.push(app);
+  return { app, archive, pipeline, readModel };
+}
+
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+
+const entry = { message: 'GET / 200', source: { type: 'web', name: 'url1' } };
+
+describe('health', () => {
+  it('[FR-09] live and ready answer without an API key', async () => {
+    const { app } = setup();
+    const live = await app.inject({ method: 'GET', url: '/health/live' });
+    expect(live.statusCode).toBe(200);
+    assertMatchesSchema('Health', live.json());
+    expect((await app.inject({ method: 'GET', url: '/health/ready' })).statusCode).toBe(200);
+  });
+
+  it('[FR-09] ready answers 503 when Elasticsearch is down', async () => {
+    const res = await setup({ ready: false }).app.inject({ method: 'GET', url: '/health/ready' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ status: 'unavailable' });
+  });
+});
+
+describe('authentication and tracing', () => {
+  it.each([{}, { 'x-api-key': 'wrong' }])('[NFR-01] rejects /v1 requests without a valid key (%j)', async (headers) => {
+    const res = await setup().app.inject({ method: 'GET', url: '/v1/logs', headers });
+    expect(res.statusCode).toBe(401);
+    assertMatchesSchema('Error', res.json());
+  });
+
+  it('[NFR-05] echoes the incoming x-request-id or generates one', async () => {
+    const { app } = setup();
+    const echoed = await app.inject({ method: 'GET', url: '/health/live', headers: { 'x-request-id': 'req-123' } });
+    expect(echoed.headers['x-request-id']).toBe('req-123');
+    const generated = await app.inject({ method: 'GET', url: '/health/live' });
+    expect(generated.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe('POST /v1/logs', () => {
+  it('[FR-01] returns 202 with a contract-compliant IngestResult', async () => {
+    const { app, archive } = setup();
+    const res = await app.inject({ method: 'POST', url: '/v1/logs', headers: AUTH, payload: { entries: [entry, { message: '' }] } });
+    expect(res.statusCode).toBe(202);
+    assertMatchesSchema('IngestResult', res.json());
+    expect(res.json()).toMatchObject({ accepted: 1, indexing: 'queued', rejected: [{ index: 1 }] });
+    expect(archive.entries).toHaveLength(1);
+  });
+
+  it('[FR-01] maps empty, oversized and malformed batches to errors', async () => {
+    const { app } = setup();
+    const empty = await app.inject({ method: 'POST', url: '/v1/logs', headers: AUTH, payload: { entries: [] } });
+    expect([empty.statusCode, empty.json().error.code]).toEqual([400, 'EMPTY_BATCH']);
+    const big = await app.inject({ method: 'POST', url: '/v1/logs', headers: AUTH, payload: { entries: Array(1001).fill(entry) } });
+    expect([big.statusCode, big.json().error.code]).toEqual([413, 'BATCH_TOO_LARGE']);
+    const malformed = await app.inject({ method: 'POST', url: '/v1/logs', headers: AUTH, payload: { logs: [] } });
+    expect([malformed.statusCode, malformed.json().error.code]).toEqual([400, 'INVALID_REQUEST']);
+    assertMatchesSchema('Error', malformed.json());
+  });
+
+  it('[FR-04] answers 503 when the archive is unavailable', async () => {
+    const { app, archive } = setup();
+    archive.failWith = new Error('s3 down');
+    const res = await app.inject({ method: 'POST', url: '/v1/logs', headers: AUTH, payload: { entries: [entry] } });
+    expect([res.statusCode, res.json().error.code]).toEqual([503, 'ARCHIVE_UNAVAILABLE']);
+  });
+
+  it('[NFR-07] rejects bodies above 5 MiB with 413', async () => {
+    const payload = JSON.stringify({ entries: [{ ...entry, message: 'x'.repeat(BODY_LIMIT_BYTES) }] });
+    const res = await setup().app.inject({
+      method: 'POST',
+      url: '/v1/logs',
+      headers: { ...AUTH, 'content-type': 'application/json' },
+      payload,
+    });
+    expect(res.statusCode).toBe(413);
+    assertMatchesSchema('Error', res.json());
+  });
+});
+
+describe('POST /v1/admin/reindex', () => {
+  it('[FR-08] republishes a day and returns a ReindexResult', async () => {
+    const { app } = setup();
+    await app.inject({ method: 'POST', url: '/v1/logs', headers: AUTH, payload: { entries: [entry] } });
+    const res = await app.inject({ method: 'POST', url: '/v1/admin/reindex', headers: AUTH, payload: { date: '2026-12-16' } });
+    expect(res.statusCode).toBe(200);
+    assertMatchesSchema('ReindexResult', res.json());
+    expect(res.json()).toEqual({ republished: 1 });
+  });
+});
+
+describe('GET /v1/logs', () => {
+  it('[FR-06] parses CSV filters and returns a contract-compliant SearchPage', async () => {
+    const { app, readModel } = setup();
+    readModel.page = {
+      items: [
+        {
+          id: 'a',
+          timestamp: NOW.toISOString(),
+          receivedAt: NOW.toISOString(),
+          level: 'error',
+          source: { type: 'web', name: 'url1' },
+          message: 'boom',
+          traceId: null,
+          attributes: { status: 500 },
+          truncated: false,
+        },
+      ],
+      nextCursor: 'next',
+    };
+    const res = await app.inject({ method: 'GET', url: '/v1/logs?q=boom&level=error,warn&sourceType=web&source=url1,url2&size=10', headers: AUTH });
+    expect(res.statusCode).toBe(200);
+    assertMatchesSchema('SearchPage', res.json());
+    expect(readModel.lastSearch).toMatchObject({ text: 'boom', levels: ['error', 'warn'], sourceTypes: ['web'], sourceNames: ['url1', 'url2'], size: 10 });
+  });
+
+  it('[FR-06] answers 400 INVALID_QUERY for invalid filters', async () => {
+    const res = await setup().app.inject({ method: 'GET', url: '/v1/logs?level=loud', headers: AUTH });
+    expect([res.statusCode, res.json().error.code]).toEqual([400, 'INVALID_QUERY']);
+  });
+});
+
+describe('GET /v1/logs/stats', () => {
+  it('[FR-07] returns a contract-compliant LogStats', async () => {
+    const { app, readModel } = setup();
+    readModel.countsResult = { ...emptyCounts(), total: 2, byLevel: { ...emptyCounts().byLevel, error: 1, info: 1 } };
+    const res = await app.inject({ method: 'GET', url: '/v1/logs/stats?interval=5m&from=2026-12-16T11:00:00Z', headers: AUTH });
+    expect(res.statusCode).toBe(200);
+    assertMatchesSchema('LogStats', res.json());
+    expect(res.json().errorRate).toBe(0.5);
+    expect(readModel.lastCounts?.interval).toBe('5m');
+  });
+});
