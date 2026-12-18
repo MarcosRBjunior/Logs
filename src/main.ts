@@ -27,7 +27,7 @@ const ids = new UuidIdGenerator();
 const archive = new S3LogArchive(s3, config.S3_BUCKET, ids);
 const pipeline = new LogstashTcpPipeline({ host: config.LOGSTASH_HOST, port: config.LOGSTASH_PORT });
 const readModel = new ElasticsearchLogReadModel(elasticsearch);
-const index = new ElasticsearchLogIndexMaintenance(elasticsearch);
+const index = new ElasticsearchLogIndexMaintenance(elasticsearch, undefined, { purgeTimeoutMs: config.REINDEX_PURGE_TIMEOUT_MS });
 
 const app = buildApp({
   ingest: new IngestLogsHandler({ archive, pipeline, clock, ids, logger }),

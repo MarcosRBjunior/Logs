@@ -120,6 +120,11 @@ flowchart LR
 - Running it again for the same day gives the same result: the purge removes what the previous run published. Inside a single backing index, the `create` op with `log_id` as `_id` also discards duplicates; across a daily rollover only the purge prevents them.
 - Read model unavailable during the purge → `503 READ_MODEL_UNAVAILABLE`, and nothing is republished.
 - Archive unreadable → `503 ARCHIVE_UNAVAILABLE`. Pipeline unreachable → `503 PIPELINE_UNAVAILABLE`; batches already published stay published, and the reindex can be run again.
+- The purge and the republish are not atomic. If the purge succeeds and the republish fails, the day is temporarily
+  incomplete in the read model (search and statistics miss some or all of its documents) until the reindex is run again;
+  the archive is unchanged, so a rerun restores the whole day without duplicates.
+- The purge (`delete_by_query`, `conflicts: proceed`) gets its own request timeout, `REINDEX_PURGE_TIMEOUT_MS` (default
+  10 minutes), because deleting a busy day can take longer than the client's default 30 s.
 
 ### FR-09 — Health checks
 - `GET /health/live` → always `200`. `GET /health/ready` → `200` if ES responds, otherwise `503`. Neither requires an API key.

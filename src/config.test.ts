@@ -19,7 +19,13 @@ describe('loadConfig', () => {
       HOT_RETENTION_DAYS: 30,
       S3_REGION: 'us-east-1',
       S3_FORCE_PATH_STYLE: true,
+      REINDEX_PURGE_TIMEOUT_MS: 600_000,
     });
+  });
+
+  it('[NFR-06] reads the reindex purge timeout and rejects a non-positive one', () => {
+    expect(loadConfig({ ...VALID, REINDEX_PURGE_TIMEOUT_MS: '120000' }).REINDEX_PURGE_TIMEOUT_MS).toBe(120_000);
+    expect(() => loadConfig({ ...VALID, REINDEX_PURGE_TIMEOUT_MS: '0' })).toThrow(/REINDEX_PURGE_TIMEOUT_MS/);
   });
 
   it.each([

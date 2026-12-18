@@ -66,6 +66,8 @@ curl -s -X POST http://localhost:3000/v1/admin/reindex \
 # → 200 {"republished":N}
 ```
 
+**Reindexing a day.** The purge and the republish are two separate steps. If the purge succeeds and the republish then fails (`503 ARCHIVE_UNAVAILABLE` or `PIPELINE_UNAVAILABLE`), the day is temporarily incomplete in Elasticsearch: search and statistics miss some or all of its logs. The archive is untouched, so running the same reindex again once the backend is back restores the day completely, without duplicates. On a large day the purge can take minutes; its request timeout is `REINDEX_PURGE_TIMEOUT_MS` (10 minutes by default).
+
 Errors always use the body `{ "error": { "code", "message" } }`. When Elasticsearch, Logstash or the archive is down, the API answers `503` with `READ_MODEL_UNAVAILABLE`, `PIPELINE_UNAVAILABLE` or `ARCHIVE_UNAVAILABLE`.
 
 **Running the API on the host.** `.env.example` is meant for `npm run dev` against the Compose backing services. Logstash's TCP port 5000 is deliberately not published (the API is the only way in, spec §2 #6), so a host-run API cannot reach it: ingests are archived and answered with `indexing: "deferred"`, and they do not show up in search. To index them, run the API in Compose (`docker compose up -d --build app`), or reindex the day once it has closed.
@@ -82,6 +84,7 @@ The application is configured through environment variables, validated at startu
 | `S3_BUCKET` | required | Archive bucket |
 | `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE`, `S3_REGION` | unset, `false`, `us-east-1` | Set the endpoint and path style for MinIO |
 | `HOT_RETENTION_DAYS` | `30` | Days of data kept in Elasticsearch |
+| `REINDEX_PURGE_TIMEOUT_MS` | `600000` | Request timeout of the reindex purge (`delete_by_query`) |
 | `HOST`, `PORT`, `LOG_LEVEL` | `0.0.0.0`, `3000`, `info` | HTTP server |
 
 Standard AWS credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) are read by the S3 client.

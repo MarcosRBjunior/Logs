@@ -167,12 +167,13 @@ describe('ElasticsearchLogIndexMaintenance.purgeReceivedOn', () => {
     (await client.count({ index: DATA_STREAM, query: { terms: { log_id: logIds } } })).count;
 
   it('[FR-08] deletes only the documents received on that UTC day', async () => {
-    const received = (iso: string, id: string) => aLogEntry({ id, now: new Date(iso), timestamp: new Date(iso).toISOString() });
+    // @timestamp sits on a different day than received_at, so only a filter on received_at gives this result.
+    const received = (receivedAt: string, timestamp: string, id: string) => aLogEntry({ id, now: new Date(receivedAt), timestamp });
     await index([
-      received('2026-12-09T23:59:59.999Z', 'p-before'),
-      received('2026-12-10T00:00:00.000Z', 'p-start'),
-      received('2026-12-10T23:59:59.999Z', 'p-end'),
-      received('2026-12-11T00:00:00.000Z', 'p-after'),
+      received('2026-12-09T23:59:59.999Z', '2026-12-09T23:00:00.000Z', 'p-before'),
+      received('2026-12-10T00:00:00.000Z', '2026-12-09T22:00:00.000Z', 'p-start'),
+      received('2026-12-10T23:59:59.999Z', '2026-12-09T08:00:00.000Z', 'p-end'),
+      received('2026-12-11T00:00:00.000Z', '2026-12-10T12:00:00.000Z', 'p-after'),
     ]);
     const maintenance = new ElasticsearchLogIndexMaintenance(client);
 
