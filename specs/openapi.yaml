@@ -175,9 +175,10 @@ paths:
           application/json: { schema: { $ref: '#/components/schemas/IngestRequest' } }
       responses:
         '202': { description: Accepted, content: { application/json: { schema: { $ref: '#/components/schemas/IngestResult' } } } }
-        '400': { description: Empty batch or invalid body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Empty batch (EMPTY_BATCH), invalid body (INVALID_REQUEST) or malformed JSON (INVALID_JSON)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Missing or invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '413': { description: Batch or body too large, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: 'More than 1000 entries (BATCH_TOO_LARGE) or a body above 5 MiB (PAYLOAD_TOO_LARGE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: 'Content type other than application/json (UNSUPPORTED_MEDIA_TYPE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Archive unavailable (ARCHIVE_UNAVAILABLE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     get:
       summary: Search logs (FR-06)
@@ -221,8 +222,9 @@ paths:
           application/json: { schema: { $ref: '#/components/schemas/ReindexRequest' } }
       responses:
         '200': { description: Republished, content: { application/json: { schema: { $ref: '#/components/schemas/ReindexResult' } } } }
-        '400': { description: Invalid date, or a day that is still open (INVALID_COMMAND), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid date, or a day that is still open (INVALID_COMMAND); malformed JSON (INVALID_JSON)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Missing or invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: 'Content type other than application/json (UNSUPPORTED_MEDIA_TYPE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Archive, pipeline or Elasticsearch unavailable (ARCHIVE_UNAVAILABLE, PIPELINE_UNAVAILABLE, READ_MODEL_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /health/live:
     get:

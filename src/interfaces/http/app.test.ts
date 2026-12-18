@@ -153,6 +153,38 @@ describe('POST /v1/logs', () => {
   });
 });
 
+describe('client errors raised by Fastify', () => {
+  const post = (headers: Record<string, string>, payload: string) =>
+    setup().app.inject({ method: 'POST', url: '/v1/logs', headers: { ...AUTH, ...headers }, payload });
+
+  it.each([
+    ['invalid JSON', { 'content-type': 'application/json' }, '{"entries": [', 400, 'INVALID_JSON'],
+    ['an empty JSON body', { 'content-type': 'application/json' }, '', 400, 'INVALID_JSON'],
+    ['a prototype-poisoning body', { 'content-type': 'application/json' }, '{"__proto__": {"x": 1}}', 400, 'INVALID_JSON'],
+    ['an unsupported content type', { 'content-type': 'application/xml' }, '<entries/>', 415, 'UNSUPPORTED_MEDIA_TYPE'],
+  ] as const)('[NFR-05] maps %s to a contract Error with a fixed message', async (_label, headers, payload, status, code) => {
+    const res = await post(headers, payload);
+    expect([res.statusCode, res.json().error.code]).toEqual([status, code]);
+    assertMatchesSchema('Error', res.json());
+    expect(res.body).not.toMatch(/FST_|content-type is set|prototype property/);
+  });
+
+  it('[NFR-07] maps a body above the limit to 413 PAYLOAD_TOO_LARGE without the Fastify code', async () => {
+    const res = await post({ 'content-type': 'application/json' }, JSON.stringify({ entries: [{ ...entry, message: 'x'.repeat(BODY_LIMIT_BYTES) }] }));
+    expect(res.json()).toEqual({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'request body exceeds 5 MiB' } });
+  });
+
+  it('[NFR-05] answers any other 4xx with a generic code derived from the status and never the raw message', async () => {
+    const { app } = setup();
+    app.get('/teapot', async () => {
+      throw Object.assign(new Error('internal detail 10.0.0.7'), { statusCode: 405 });
+    });
+    const res = await app.inject({ method: 'GET', url: '/teapot' });
+    expect(res.statusCode).toBe(405);
+    expect(res.json()).toEqual({ error: { code: 'METHOD_NOT_ALLOWED', message: 'method not allowed' } });
+  });
+});
+
 describe('POST /v1/admin/reindex', () => {
   it('[FR-08] rebuilds a closed day and returns a ReindexResult', async () => {
     const { app, archive, index } = setup();
