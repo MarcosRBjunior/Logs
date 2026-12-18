@@ -1,0 +1,198 @@
+# Real log sources (FR-12): five of the author's public projects, each with its database.
+# Clone them first with `npm run sources:clone` (pinned commits in scripts/sources-clone.sh).
+# The shipper of the main stack discovers these containers by their logs.aggregator.* labels through the
+# Docker socket, so no network is shared with the aggregator. Databases publish no host port; the APIs
+# listen on 127.0.0.1 only. No service uses `tty: true`: the shipper needs the multiplexed log stream.
+# mem_limit values keep the eleven containers small enough to run next to the aggregator stack.
+name: log-sources
+
+x-postgres-healthcheck: &postgres-healthcheck
+  # -h 127.0.0.1: during initdb the temporary server listens on the unix socket only, so this stays
+  # unhealthy until the init scripts have run and the real server is up.
+  test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+  interval: 5s
+  timeout: 5s
+  retries: 20
+
+services:
+  # --- FinanceIA (Fastify + Drizzle + Postgres) ---
+  financeia-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: classificador
+      POSTGRES_PASSWORD: classificador
+      POSTGRES_DB: classificador_transacoes
+    volumes:
+      # Drizzle migrations are plain SQL; initdb runs them in file-name order (meta/ is ignored).
+      - ./repos/FinanceIA/backend/drizzle:/docker-entrypoint-initdb.d:ro
+    healthcheck: *postgres-healthcheck
+    mem_limit: 128m
+    labels:
+      logs.aggregator.source: financeia-db
+      logs.aggregator.type: database
+
+  financeia-api:
+    build:
+      context: ./repos/FinanceIA/backend
+      dockerfile: ../../../docker/financeia/Dockerfile
+    environment:
+      DATABASE_URL: postgres://classificador:classificador@financeia-db:5432/classificador_transacoes
+      PORT: '3000'
+      CONFIDENCE_THRESHOLD: '0.80'
+      # Optional. Without a key the LLM fallback fails and those failures show up as error logs.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports: ['127.0.0.1:4101:3000']
+    depends_on:
+      financeia-db: { condition: service_healthy }
+    mem_limit: 192m
+    labels:
+      logs.aggregator.source: financeia-api
+      logs.aggregator.type: web
+
+  # --- Teste_E2E: livraria (Express 5 + knex + Postgres) ---
+  livraria-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: livraria
+    volumes:
+      - ./repos/Teste_E2E/docker/init:/docker-entrypoint-initdb.d:ro
+    healthcheck: *postgres-healthcheck
+    mem_limit: 128m
+    labels:
+      logs.aggregator.source: livraria-db
+      logs.aggregator.type: database
+
+  livraria-api:
+    build:
+      context: ./repos/Teste_E2E
+      dockerfile: ../../docker/livraria/Dockerfile
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@livraria-db:5432/livraria
+      PORT: '3000'
+    ports: ['127.0.0.1:4102:3000']
+    depends_on:
+      livraria-db: { condition: service_healthy }
+    mem_limit: 128m
+    labels:
+      logs.aggregator.source: livraria-api
+      logs.aggregator.type: web
+
+  # --- MicroservicoGo: notas fiscais (Go estoque + faturamento + Postgres) ---
+  notas-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      # Creates estoque_db and faturamento_db; each service migrates its own schema (GORM AutoMigrate).
+      - ./repos/MicroservicoGo/scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck: *postgres-healthcheck
+    mem_limit: 128m
+    labels:
+      logs.aggregator.source: notas-db
+      logs.aggregator.type: database
+
+  notas-estoque:
+    build:
+      context: ./repos/MicroservicoGo/services/estoque
+      dockerfile: ../../../../docker/microservicogo/Dockerfile
+    environment:
+      PORT: '8081'
+      DB_HOST: notas-db
+      DB_PORT: '5432'
+      DB_NAME: estoque_db
+      GIN_MODE: release
+    ports: ['127.0.0.1:4103:8081']
+    depends_on:
+      notas-db: { condition: service_healthy }
+    mem_limit: 64m
+    labels:
+      logs.aggregator.source: notas-estoque
+      logs.aggregator.type: web
+
+  notas-faturamento:
+    build:
+      context: ./repos/MicroservicoGo/services/faturamento
+      dockerfile: ../../../../docker/microservicogo/Dockerfile
+    environment:
+      PORT: '8082'
+      DB_HOST: notas-db
+      DB_PORT: '5432'
+      DB_NAME: faturamento_db
+      ESTOQUE_SERVICE_URL: http://notas-estoque:8081
+      GIN_MODE: release
+    ports: ['127.0.0.1:4104:8082']
+    depends_on:
+      notas-db: { condition: service_healthy }
+      notas-estoque: { condition: service_started }
+    mem_limit: 64m
+    labels:
+      logs.aggregator.source: notas-faturamento
+      logs.aggregator.type: web
+
+  # --- Mapp (Express + Prisma + Postgres) ---
+  mapp-db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: mapp
+      POSTGRES_PASSWORD: mapp
+      POSTGRES_DB: mapp
+    healthcheck: *postgres-healthcheck
+    mem_limit: 128m
+    labels:
+      logs.aggregator.source: mapp-db
+      logs.aggregator.type: database
+
+  mapp-api:
+    build:
+      context: ./repos/Mapp
+      dockerfile: ../../docker/mapp/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: '3333'
+      LOG_LEVEL: info
+      TRUST_PROXY: '0'
+      WEB_ORIGIN: http://localhost:5173
+      DATA_PROVIDER: jhu_csv
+      # Read-only role for the HTTP API; the owner role runs the migrations and creates the reader role.
+      DATABASE_URL: postgresql://mapp_api:mapp_api@mapp-db:5432/mapp
+      DATABASE_URL_SYNC: postgresql://mapp:mapp@mapp-db:5432/mapp
+    ports: ['127.0.0.1:4105:3333']
+    depends_on:
+      mapp-db: { condition: service_healthy }
+    mem_limit: 256m
+    labels:
+      logs.aggregator.source: mapp-api
+      logs.aggregator.type: web
+
+  # --- BibliotecaCrud (Express + Mongoose + MongoDB) ---
+  biblioteca-db:
+    image: mongo:7
+    # Smallest WiredTiger cache MongoDB accepts, to fit the memory limit.
+    command: ['--wiredTigerCacheSizeGB', '0.25']
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 384m
+    labels:
+      logs.aggregator.source: biblioteca-db
+      logs.aggregator.type: database
+
+  biblioteca-api:
+    build:
+      context: ./repos/BibliotecaCrud
+      dockerfile: ../../docker/biblioteca/Dockerfile
+    environment:
+      DB_CONNECTION_STRING: mongodb://biblioteca-db:27017/biblioteca
+    ports: ['127.0.0.1:4106:3000']
+    depends_on:
+      biblioteca-db: { condition: service_healthy }
+    mem_limit: 128m
+    labels:
+      logs.aggregator.source: biblioteca-api
+      logs.aggregator.type: web

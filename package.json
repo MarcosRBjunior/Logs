@@ -15,10 +15,14 @@
     "test:cov": "vitest run --coverage",
     "test:int": "vitest run --config vitest.int.config.ts",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "test:e2e:sources": "E2E_REAL_SOURCES=1 vitest run --config vitest.e2e.config.ts test/e2e/real-sources.e2e.test.ts",
     "lint:arch": "depcruise src --config .dependency-cruiser.cjs",
     "check:trace": "tsx scripts/check-traceability.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
-    "verify": "npm run typecheck && npm run lint:arch && npm run test:cov"
+    "verify": "npm run typecheck && npm run lint:arch && npm run test:cov",
+    "sources:clone": "bash scripts/sources-clone.sh",
+    "sources:up": "docker compose -f sources/docker-compose.yml up -d --build",
+    "sources:traffic": "tsx sources/traffic.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1193.0",

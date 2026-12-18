@@ -42,14 +42,12 @@ search and statistics API; reindexing from the archive; provisioned Kibana; dock
 environment; CI.
 
 Also in scope: a **Docker shipper** (FR-11) that collects stdout/stderr from labeled containers and sends it to the API.
+It also includes a **real log sources** environment (FR-12): five public projects running in containers.
 
 Local MinIO and its client run from Chainguard images pinned by digest.
 
 **Out of scope (YAGNI, to revisit later):** multi-tenancy; alerting; Filebeat; a custom UI (Kibana fills that role);
 OAuth authentication.
-
-**Future work:**
-- End-to-end validation against real containerized applications as log sources.
 
 ## 4. Architecture (summary; details in the ADRs in section 8)
 
@@ -141,6 +139,27 @@ flowchart LR
 - Shutdown: the shipper gives every pending batch one final delivery attempt within an 8 s deadline and logs the count of undelivered entries.
 - Resume: containers that already exist when the shipper starts are read from the shipper's start time. New containers are read from the beginning. On reconnect, reading resumes from the last second seen (lines from that second may be duplicated).
 - **Known limitation:** the shipper keeps no on-disk checkpoint. Logs emitted while the shipper is down are not collected, because existing containers are read from the shipper's start time.
+
+### FR-12 — Real log sources
+- `sources/docker-compose.yml` (compose project `log-sources`) runs five public projects, each with its database, as real
+  log sources. Every container carries the FR-11 labels:
+
+| Project | Containers → `logs.aggregator.source` (type) |
+|---------|-----------------------------------------------|
+| FinanceIA (Fastify + Postgres) | `financeia-api` (web), `financeia-db` (database) |
+| Teste_E2E, livraria (Express 5 + Postgres) | `livraria-api` (web), `livraria-db` (database) |
+| MicroservicoGo (Go estoque + faturamento + Postgres) | `notas-estoque` (web), `notas-faturamento` (web), `notas-db` (database) |
+| Mapp (Express + Prisma + Postgres) | `mapp-api` (web), `mapp-db` (database) |
+| BibliotecaCrud (Express + Mongoose + MongoDB) | `biblioteca-api` (web), `biblioteca-db` (database) |
+
+- The repositories are cloned by `scripts/sources-clone.sh` into `sources/repos/` (git-ignored), each checked out at a
+  commit SHA pinned in the script. They are never modified: Dockerfiles live in `sources/docker/`, and database bootstrap
+  (migrations, init SQL) runs without manual steps.
+- No database port is published on the host; the APIs listen on `127.0.0.1` (ports 4101–4106). No container uses `tty: true`.
+- A traffic generator (`sources/traffic.ts`) sends successful and failing requests to the six APIs.
+- Verification: the e2e test `real-sources.e2e`, gated by `E2E_REAL_SOURCES=1`, passes when `GET /v1/logs/stats?source=<name>`
+  reports at least one entry for each of the 11 containers. It runs on demand (manual workflow), outside the default CI,
+  because it depends on external repositories.
 
 ## 6. Non-functional requirements
 

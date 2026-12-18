@@ -1,0 +1,33 @@
+name: real-sources
+# Manual only: it clones five external repositories, so it stays out of the default CI.
+on: workflow_dispatch
+
+jobs:
+  real-sources:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: docker compose up -d --build
+      - name: Wait for readiness
+        run: |
+          for _ in $(seq 1 60); do curl -fs http://localhost:3000/health/ready && exit 0; sleep 5; done
+          docker compose logs; exit 1
+      - run: npm run sources:clone
+      - run: npm run sources:up
+      - name: Generate traffic in the background
+        run: DURATION_MS=120000 nohup npm run sources:traffic > traffic.log 2>&1 &
+      - run: npm run test:e2e:sources
+      - if: failure()
+        name: Print logs of both stacks
+        run: |
+          cat traffic.log || true
+          docker compose logs
+          docker compose -f sources/docker-compose.yml logs
+      - if: always()
+        name: Tear down
+        run: |
+          docker compose -f sources/docker-compose.yml down -v
+          docker compose down -v

@@ -75,6 +75,36 @@ Entries are sent in batches of up to 500 (or just under 4 MiB), at most 1 s afte
 - The shipper keeps no on-disk checkpoint. After a shipper restart, logs that containers emitted while it was down are not collected, because containers that already exist are read from the shipper's start time.
 - A reconnect resumes from the last second seen, so lines from that second may be duplicated.
 
+## Real log sources (FR-12)
+
+`sources/` runs five public projects (Node.js and Go services), each with its own database, as a separate compose project (`log-sources`).
+Every container carries `logs.aggregator.*` labels, so the `shipper` of the main stack collects its logs through the Docker socket; the two projects share no network.
+The repositories are cloned into `sources/repos/` (git-ignored) at the commits pinned in `scripts/sources-clone.sh`, and are never modified: Dockerfiles live in `sources/docker/`.
+
+```bash
+docker compose up -d --build
+npm run sources:clone && npm run sources:up
+DURATION_MS=60000 npm run sources:traffic &
+npm run test:e2e:sources
+```
+
+`sources:traffic` sends successful and failing requests (unknown ids, invalid bodies, unknown routes) to the six APIs every 2 s, and `test:e2e:sources` checks that every source below has logs in the aggregator (`GET /v1/logs/stats?source=<name>`).
+The `real-sources` GitHub workflow runs the same steps on demand (`workflow_dispatch`); it is not part of the default CI because it depends on external repositories.
+
+| Project | `logs.aggregator.source` (type) | API on the host |
+|---------|---------------------------------|-----------------|
+| [FinanceIA](https://github.com/MarcosRBjunior/FinanceIA) (Fastify + Postgres) | `financeia-api` (web), `financeia-db` (database) | 127.0.0.1:4101 |
+| [Teste_E2E](https://github.com/MarcosRBjunior/Teste_E2E), livraria (Express 5 + Postgres) | `livraria-api` (web), `livraria-db` (database) | 127.0.0.1:4102 |
+| [MicroservicoGo](https://github.com/MarcosRBjunior/MicroservicoGo) (Go + Postgres) | `notas-estoque` (web), `notas-faturamento` (web), `notas-db` (database) | 127.0.0.1:4103, 127.0.0.1:4104 |
+| [Mapp](https://github.com/MarcosRBjunior/Mapp) (Express + Prisma + Postgres) | `mapp-api` (web), `mapp-db` (database) | 127.0.0.1:4105 |
+| [BibliotecaCrud](https://github.com/MarcosRBjunior/BibliotecaCrud) (Express + MongoDB) | `biblioteca-api` (web), `biblioteca-db` (database) | 127.0.0.1:4106 |
+
+Database schemas are created without manual steps: the Postgres containers run the projects' own SQL (`drizzle/`, `docker/init`, `scripts/init-db.sql`) from `docker-entrypoint-initdb.d`, the Go services migrate their tables on start, and `mapp-api` runs `prisma migrate deploy` and creates its read-only role before it starts. No database port is published on the host.
+FinanceIA reads `ANTHROPIC_API_KEY` from the environment when it is set. Without it, which is the intended mode here, transactions that the rules cannot classify fall back to the language model, the call fails, and the transaction is saved unclassified and flagged for review.
+Mapp's dataset is filled by a sync job that is not run here, so its data routes answer with server errors and log them.
+Each source container has a `mem_limit` (64 to 384 MB) so the eleven containers fit next to the aggregator; on a machine with little memory, start the main stack without Kibana (`docker compose up -d --build app shipper`).
+Stop the sources with `docker compose -f sources/docker-compose.yml down -v`.
+
 ## Retention (NFR-03)
 
 - **Hot tier**: an ILM policy (`logs-aggregator-policy`) manages the data stream in Elasticsearch.
