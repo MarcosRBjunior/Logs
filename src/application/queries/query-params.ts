@@ -1,3 +1,4 @@
+import { parseStrictIso8601 } from '../../domain/shared/iso-8601.js';
 import { ApplicationError } from '../errors.js';
 
 export const DAY_MS = 86_400_000;
@@ -23,7 +24,7 @@ export function normalizeSourceNames(raw: readonly string[] = []): string[] {
 }
 
 function parseInstant(value: string, field: string): Date {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) throw invalidQuery(`"${field}" must be an ISO-8601 date`);
+  const date = parseStrictIso8601(value);
+  if (date === null) throw invalidQuery(`"${field}" must be an ISO-8601 date-time with a zone, e.g. 2026-12-16T10:00:00Z`);
   return date;
 }

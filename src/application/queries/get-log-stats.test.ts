@@ -49,4 +49,8 @@ describe('GetLogStatsHandler', () => {
     readModel.failWith = new Error('es down');
     await expect(handler.execute({})).rejects.toMatchObject({ code: 'READ_MODEL_UNAVAILABLE' });
   });
+
+  it.each(['1', '12/01/2026'])('[FR-07] rejects a non-ISO-8601 from "%s"', async (from) => {
+    await expect(setup().handler.execute({ from })).rejects.toMatchObject({ code: 'INVALID_QUERY' });
+  });
 });

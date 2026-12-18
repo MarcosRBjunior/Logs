@@ -189,6 +189,12 @@ describe('GET /v1/logs', () => {
     assertMatchesSchema('Error', res.json());
   });
 
+  it.each(['from=1', 'from=12/01/2026'])('[FR-06] answers 400 INVALID_QUERY for a non-ISO-8601 instant (%s)', async (qs) => {
+    const res = await setup().app.inject({ method: 'GET', url: `/v1/logs?${qs}`, headers: AUTH });
+    expect([res.statusCode, res.json().error.code]).toEqual([400, 'INVALID_QUERY']);
+    assertMatchesSchema('Error', res.json());
+  });
+
   it('[FR-06] answers 400 INVALID_QUERY for invalid filters', async () => {
     const res = await setup().app.inject({ method: 'GET', url: '/v1/logs?level=loud', headers: AUTH });
     expect([res.statusCode, res.json().error.code]).toEqual([400, 'INVALID_QUERY']);
