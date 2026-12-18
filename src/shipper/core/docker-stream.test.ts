@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DockerStreamDemuxer, LineSplitter, splitDockerTimestamp } from './docker-stream.js';
-
-export function frame(stream: 1 | 2, text: string): Buffer {
-  const payload = Buffer.from(text, 'utf8');
-  const header = Buffer.alloc(8);
-  header[0] = stream;
-  header.writeUInt32BE(payload.length, 4);
-  return Buffer.concat([header, payload]);
-}
+import { frame } from './test-helpers.js';
 
 describe('DockerStreamDemuxer', () => {
   it('[FR-11] splits stdout and stderr frames', () => {

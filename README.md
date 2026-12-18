@@ -49,6 +49,27 @@ The application is configured through environment variables, validated at startu
 
 Standard AWS credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) are read by the S3 client.
 
+## Log shipper (FR-11)
+
+The `shipper` service reads, through the Docker socket (mounted read-only), the logs of any container labeled
+`logs.aggregator.source=<name>` (and optionally `logs.aggregator.type=web|database|application`, default `application`) and sends them to `POST /v1/logs`.
+To collect one of your own containers, label it:
+
+```bash
+docker run -d --label logs.aggregator.source=my-app --label logs.aggregator.type=web my-image
+```
+
+Containers must not use `tty: true`, and `app` and `shipper` themselves must stay unlabeled to avoid a feedback loop.
+Entries are sent in batches of up to 500 (or just under 4 MiB), at most 1 s after they are read. While the API is down the shipper retries with a 1 s to 30 s backoff and keeps up to 50 000 entries, dropping the oldest beyond that.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AGGREGATOR_URL`, `AGGREGATOR_API_KEY` | required | API base URL and key (at least 16 characters) |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine socket |
+| `POLL_INTERVAL_MS` | `5000` | How often new labeled containers are discovered |
+| `BATCH_MAX_ENTRIES`, `FLUSH_INTERVAL_MS`, `MAX_PENDING` | `500`, `1000`, `50000` | Batch size (max 1000), flush interval, buffer cap |
+| `LOG_LEVEL` | `info` | Shipper's own log level |
+
 ## Retention (NFR-03)
 
 - **Hot tier**: an ILM policy (`logs-aggregator-policy`) manages the data stream in Elasticsearch.

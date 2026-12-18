@@ -112,6 +112,19 @@ services:
       logstash: { condition: service_healthy }
       minio-init: { condition: service_completed_successfully }
 
+  # Do not label `app` or `shipper` with logs.aggregator.*: every POST would log a request line in `app`
+  # and the shipper would ship it back, a feedback loop.
+  shipper:
+    build: .
+    command: ['node', 'dist/shipper/main.js']
+    user: root # needs read access to the Docker socket
+    environment:
+      - AGGREGATOR_URL=http://app:3000
+      - AGGREGATOR_API_KEY=dev-key-change-me-0001
+    volumes: ['/var/run/docker.sock:/var/run/docker.sock:ro']
+    depends_on:
+      app: { condition: service_started }
+
 volumes:
   esdata:
   miniodata:

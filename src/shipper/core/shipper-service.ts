@@ -1,0 +1,119 @@
+import { DockerStreamDemuxer, LineSplitter, splitDockerTimestamp } from './docker-stream.js';
+import { parseLine } from './parse-line.js';
+import { SOURCE_TYPES, type ShipperEntry, type SourceRef, type SourceType } from './types.js';
+
+export const SOURCE_LABEL = 'logs.aggregator.source';
+export const TYPE_LABEL = 'logs.aggregator.type';
+const SOURCE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+export interface ContainerSummary {
+  readonly id: string;
+  readonly labels: Readonly<Record<string, string>>;
+}
+
+export interface DockerPort {
+  listLabeled(label: string): Promise<ContainerSummary[]>;
+  followLogs(id: string, sinceSeconds: number, onChunk: (chunk: Buffer) => void, signal: AbortSignal): Promise<void>;
+}
+
+export interface ShipperLogger {
+  info(obj: object, msg: string): void;
+  warn(obj: object, msg: string): void;
+  error(obj: object, msg: string): void;
+}
+
+export interface ShipperServiceDeps {
+  readonly docker: DockerPort;
+  readonly emit: (entry: ShipperEntry) => void;
+  readonly logger: ShipperLogger;
+  readonly pollIntervalMs: number;
+  readonly now?: () => Date;
+}
+
+export function toSourceRef(labels: Readonly<Record<string, string>>): SourceRef | null {
+  const name = labels[SOURCE_LABEL]?.trim().toLowerCase() ?? '';
+  if (!SOURCE_NAME_PATTERN.test(name)) return null;
+  const rawType = labels[TYPE_LABEL]?.trim().toLowerCase() ?? '';
+  const type: SourceType = (SOURCE_TYPES as readonly string[]).includes(rawType) ? (rawType as SourceType) : 'application';
+  return { type, name };
+}
+
+/** Discovers labeled containers and turns their log streams into entries. Delivery is the caller's job (emit). */
+export class ShipperService {
+  private readonly active = new Map<string, AbortController>();
+  private readonly lastSeenSeconds = new Map<string, number>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private startedAtSeconds = 0;
+  private firstPoll = true;
+
+  constructor(private readonly deps: ShipperServiceDeps) {}
+
+  async start(): Promise<void> {
+    this.startedAtSeconds = Math.floor(this.now().getTime() / 1000);
+    await this.poll();
+    this.timer = setInterval(() => void this.poll(), this.deps.pollIntervalMs);
+  }
+
+  async stop(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    for (const controller of this.active.values()) controller.abort();
+    this.active.clear();
+  }
+
+  async poll(): Promise<void> {
+    let containers: ContainerSummary[];
+    try {
+      containers = await this.deps.docker.listLabeled(SOURCE_LABEL);
+    } catch (err) {
+      this.deps.logger.warn({ err }, 'could not list containers');
+      return;
+    }
+    for (const container of containers) {
+      if (this.active.has(container.id)) continue;
+      const source = toSourceRef(container.labels);
+      if (!source) {
+        this.deps.logger.warn({ id: container.id, labels: container.labels }, 'invalid logs.aggregator labels, container ignored');
+        continue;
+      }
+      const since = this.lastSeenSeconds.get(container.id) ?? (this.firstPoll ? this.startedAtSeconds : 0);
+      this.follow(container.id, source, since);
+    }
+    this.firstPoll = false;
+  }
+
+  private follow(id: string, source: SourceRef, since: number): void {
+    const controller = new AbortController();
+    this.active.set(id, controller);
+    const demuxer = new DockerStreamDemuxer();
+    const splitters = { stdout: new LineSplitter(), stderr: new LineSplitter() };
+
+    const onChunk = (chunk: Buffer) => {
+      for (const frame of demuxer.push(chunk)) {
+        for (const line of splitters[frame.stream].push(frame.payload)) {
+          const { timestamp, text } = splitDockerTimestamp(line);
+          if (timestamp) this.lastSeenSeconds.set(id, Math.floor(Date.parse(timestamp) / 1000));
+          const entry = parseLine(text, { stream: frame.stream, dockerTimestamp: timestamp, source });
+          if (entry) this.deps.emit(entry);
+        }
+      }
+    };
+
+    this.deps.logger.info({ id, source: source.name, since }, 'following container logs');
+    this.deps.docker
+      .followLogs(id, since, onChunk, controller.signal)
+      .then(
+        () => this.deps.logger.info({ id, source: source.name }, 'log stream ended'),
+        (err: unknown) => {
+          if (!controller.signal.aborted) this.deps.logger.warn({ err, id }, 'log stream failed');
+        },
+      )
+      .finally(() => {
+        if (this.active.get(id) === controller) this.active.delete(id);
+      });
+  }
+
+  private now(): Date {
+    return this.deps.now?.() ?? new Date();
+  }
+}
