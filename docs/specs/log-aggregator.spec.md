@@ -107,6 +107,8 @@ flowchart LR
 - Ordering: `@timestamp desc`, with `log_id desc` as tiebreaker. Pagination uses an opaque cursor (`search_after`); `nextCursor` is `null` on the last page.
   A cursor that does not decode to a finite sort value and a string id → `400 INVALID_QUERY`.
 - Elasticsearch unavailable → `503 READ_MODEL_UNAVAILABLE` (same for FR-07). Any other unexpected failure → `500 INTERNAL`, with no internal detail in the body.
+- A stored document that is not a valid canonical document (missing or malformed required field) is treated as a read-model
+  failure: the search answers `503 READ_MODEL_UNAVAILABLE` and the cause is logged, rather than returning a half-decoded item.
 
 ### FR-07 — Statistics
 - `GET /v1/logs/stats?from&to&interval&source` → `{ total, errorRate, byLevel, bySource[], histogram[] }`.
@@ -119,7 +121,7 @@ flowchart LR
 - The current UTC day and any future day are refused with `400 INVALID_COMMAND` (the day is still open, and its partition is still growing).
 - Running it again for the same day gives the same result: the purge removes what the previous run published. Inside a single backing index, the `create` op with `log_id` as `_id` also discards duplicates; across a daily rollover only the purge prevents them.
 - Read model unavailable during the purge → `503 READ_MODEL_UNAVAILABLE`, and nothing is republished.
-- Archive unreadable → `503 ARCHIVE_UNAVAILABLE`. Pipeline unreachable → `503 PIPELINE_UNAVAILABLE`; batches already published stay published, and the reindex can be run again.
+- Archive unreadable, or holding a line that is not a valid canonical document → `503 ARCHIVE_UNAVAILABLE`. Pipeline unreachable → `503 PIPELINE_UNAVAILABLE`; batches already published stay published, and the reindex can be run again.
 - The purge and the republish are not atomic. If the purge succeeds and the republish fails, the day is temporarily
   incomplete in the read model (search and statistics miss some or all of its documents) until the reindex is run again;
   the archive is unchanged, so a rerun restores the whole day without duplicates.
