@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import { aLogEntry } from '../../../test/builders/log-entry.builder.js';
+import { fromLogDocument, toLogDocument, toLogView } from './log-document.js';
+
+const entry = aLogEntry({
+  id: 'abc',
+  timestamp: '2026-12-16T11:59:00.000Z',
+  level: 'error',
+  message: 'GET /checkout 500',
+  traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+  attributes: { status: 500 },
+});
+
+describe('log document', () => {
+  it('[FR-04] serializes to the canonical snake_case document', () => {
+    expect(toLogDocument(entry)).toEqual({
+      '@timestamp': '2026-12-16T11:59:00.000Z',
+      log_id: 'abc',
+      received_at: '2026-12-16T12:00:00.000Z',
+      level: 'error',
+      source: { type: 'web', name: 'url1' },
+      message: 'GET /checkout 500',
+      trace_id: '4bf92f3577b34da6a3ce929d0e0e4736',
+      attributes: { status: 500 },
+      truncated: false,
+    });
+  });
+
+  it('[FR-08] round-trips through JSON back to an equal entry', () => {
+    const doc = JSON.parse(JSON.stringify(toLogDocument(entry)));
+    expect(fromLogDocument(doc).toProps()).toEqual(entry.toProps());
+  });
+
+  it('[FR-06] maps a document to the public LogView', () => {
+    expect(toLogView(toLogDocument(entry))).toEqual({
+      id: 'abc',
+      timestamp: '2026-12-16T11:59:00.000Z',
+      receivedAt: '2026-12-16T12:00:00.000Z',
+      level: 'error',
+      source: { type: 'web', name: 'url1' },
+      message: 'GET /checkout 500',
+      traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+      attributes: { status: 500 },
+      truncated: false,
+    });
+  });
+});
