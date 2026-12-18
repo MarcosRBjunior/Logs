@@ -7,6 +7,9 @@ export interface IngestResponse {
   readonly indexing: string;
 }
 
+/** 408 and 429 are the client errors that mean "try again later"; every 5xx is retried too. */
+const isRetryableStatus = (status: number): boolean => status === 408 || status === 429 || status >= 500;
+
 export class NonRetryableError extends Error {
   constructor(
     readonly status: number,
@@ -49,10 +52,10 @@ export class AggregatorSink {
     try {
       body = await response.text();
     } catch (cause) {
-      if (response.status === 429 || response.status >= 500) throw new RetryableError(`aggregator answered ${response.status}`, { cause });
+      if (isRetryableStatus(response.status)) throw new RetryableError(`aggregator answered ${response.status}`, { cause });
       body = '';
     }
-    if (response.status === 429 || response.status >= 500) throw new RetryableError(`aggregator answered ${response.status}: ${body}`);
+    if (isRetryableStatus(response.status)) throw new RetryableError(`aggregator answered ${response.status}: ${body}`);
     throw new NonRetryableError(response.status, `aggregator rejected the batch (${response.status}): ${body}`);
   }
 

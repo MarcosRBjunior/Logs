@@ -24,7 +24,7 @@ describe('AggregatorSink', () => {
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ entries: [entry] });
   });
 
-  it.each([503, 500, 429])('[FR-11] treats %i as retryable', async (status) => {
+  it.each([503, 500, 429, 408])('[FR-11] treats %i as retryable', async (status) => {
     await expect(sinkReturning(new Response('down', { status })).sink.send([entry])).rejects.toBeInstanceOf(RetryableError);
   });
 
