@@ -2,6 +2,7 @@ import type { LogView } from '../../application/ports/log-read-model.js';
 import { type AttributeValue, LogEntry } from '../../domain/log/log-entry.js';
 import { isLogLevel, type LogLevel } from '../../domain/log/log-level.js';
 import { isSourceType, type SourceType } from '../../domain/log/log-source.js';
+import { parseStrictIso8601 } from '../../domain/shared/iso-8601.js';
 
 /** Single wire format shared by the S3 archive (NDJSON), Logstash (json_lines) and Elasticsearch (_source). */
 export interface LogDocument {
@@ -44,7 +45,8 @@ export class CorruptLogDocumentError extends Error {
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const isInstant = (value: unknown): value is string => typeof value === 'string' && !Number.isNaN(new Date(value).getTime());
+/** Same rule as FR-02: a strict ISO-8601 date-time with a zone. */
+const isInstant = (value: unknown): value is string => typeof value === 'string' && parseStrictIso8601(value) !== null;
 
 /**
  * Validates a stored document before it is trusted. The required fields must be present and well-formed; trace_id,

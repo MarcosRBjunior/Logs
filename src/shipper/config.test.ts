@@ -23,11 +23,11 @@ describe('loadShipperConfig', () => {
     expect(() => loadShipperConfig({ ...base, BATCH_MAX_ENTRIES: '1001' })).toThrow(/Invalid shipper configuration/);
   });
 
-  it('[FR-11] rejects MAX_PENDING below BATCH_MAX_ENTRIES and accepts it equal', () => {
-    expect(() => loadShipperConfig({ ...base, BATCH_MAX_ENTRIES: '500', MAX_PENDING: '499' })).toThrow(
-      /^Invalid shipper configuration: MAX_PENDING: must be at least BATCH_MAX_ENTRIES \(500\)$/,
+  it('[FR-11] requires MAX_PENDING to hold two full batches: 999 fails, 1000 passes for batches of 500', () => {
+    expect(() => loadShipperConfig({ ...base, BATCH_MAX_ENTRIES: '500', MAX_PENDING: '999' })).toThrow(
+      /^Invalid shipper configuration: MAX_PENDING: must be at least 2 × BATCH_MAX_ENTRIES \(1000\)$/,
     );
-    expect(loadShipperConfig({ ...base, BATCH_MAX_ENTRIES: '500', MAX_PENDING: '500' }).MAX_PENDING).toBe(500);
+    expect(loadShipperConfig({ ...base, BATCH_MAX_ENTRIES: '500', MAX_PENDING: '1000' }).MAX_PENDING).toBe(1000);
   });
 
   it('[FR-11] requires an http(s) aggregator URL', () => {

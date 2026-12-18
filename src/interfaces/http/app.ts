@@ -3,11 +3,12 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { apiKeyGuard } from './auth.js';
 import type { HttpDeps } from './deps.js';
 import { errorHandler } from './error-handler.js';
+import { BODY_LIMIT_BYTES } from './limits.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerIngestRoutes } from './routes/ingest.js';
 import { registerQueryRoutes } from './routes/query.js';
 
-export const BODY_LIMIT_BYTES = 5 * 1024 * 1024;
+export { BODY_LIMIT_BYTES };
 
 export function buildApp(deps: HttpDeps): FastifyInstance {
   const options = {

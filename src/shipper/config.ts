@@ -11,10 +11,11 @@ const ShipperEnv = z
     MAX_PENDING: z.coerce.number().int().positive().default(50_000),
     LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
   })
-  // The buffer counts the batch in flight, so it must hold at least one full batch.
+  // The buffer counts the batch in flight. With room for only one batch, every entry read while a full batch is
+  // being sent would be dropped, even with a healthy aggregator; two batches leave a full batch of headroom.
   .superRefine((env, ctx) => {
-    if (env.MAX_PENDING < env.BATCH_MAX_ENTRIES) {
-      ctx.addIssue({ code: 'custom', path: ['MAX_PENDING'], message: `must be at least BATCH_MAX_ENTRIES (${env.BATCH_MAX_ENTRIES})` });
+    if (env.MAX_PENDING < 2 * env.BATCH_MAX_ENTRIES) {
+      ctx.addIssue({ code: 'custom', path: ['MAX_PENDING'], message: `must be at least 2 × BATCH_MAX_ENTRIES (${2 * env.BATCH_MAX_ENTRIES})` });
     }
   });
 

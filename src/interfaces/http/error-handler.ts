@@ -2,6 +2,7 @@ import { STATUS_CODES } from 'node:http';
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
 import { ApplicationError, type ApplicationErrorCode } from '../../application/errors.js';
+import { BODY_LIMIT_BYTES } from './limits.js';
 
 const STATUS_BY_CODE: Readonly<Record<ApplicationErrorCode, number>> = {
   EMPTY_BATCH: 400,
@@ -17,7 +18,7 @@ const STATUS_BY_CODE: Readonly<Record<ApplicationErrorCode, number>> = {
 const FASTIFY_CLIENT_ERRORS: Readonly<Record<string, { readonly code: string; readonly message: string }>> = {
   FST_ERR_CTP_INVALID_JSON_BODY: { code: 'INVALID_JSON', message: 'request body is not valid JSON' },
   FST_ERR_CTP_EMPTY_JSON_BODY: { code: 'INVALID_JSON', message: 'request body is not valid JSON' },
-  FST_ERR_CTP_BODY_TOO_LARGE: { code: 'PAYLOAD_TOO_LARGE', message: 'request body exceeds 5 MiB' },
+  FST_ERR_CTP_BODY_TOO_LARGE: { code: 'PAYLOAD_TOO_LARGE', message: `request body exceeds ${BODY_LIMIT_BYTES / (1024 * 1024)} MiB` },
   FST_ERR_CTP_INVALID_MEDIA_TYPE: { code: 'UNSUPPORTED_MEDIA_TYPE', message: 'content-type must be application/json' },
 };
 
@@ -43,6 +44,8 @@ export function errorHandler(error: FastifyError, request: FastifyRequest, reply
   // Fastify's own client errors (invalid JSON, body too large, unsupported media type) carry statusCode/code.
   if (typeof error.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500) {
     const { code, message } = FASTIFY_CLIENT_ERRORS[error.code] ?? genericClientError(error.statusCode);
+    // The client only gets the stable code; the original error stays available to operators.
+    request.log.info({ err: error, code }, 'client error');
     return reply.code(error.statusCode).send(errorBody(code, message));
   }
   request.log.error({ err: error }, 'unhandled error');

@@ -200,7 +200,7 @@ paths:
         '200': { description: Page of results, content: { application/json: { schema: { $ref: '#/components/schemas/SearchPage' } } } }
         '400': { description: Invalid query, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Missing or invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: 'Elasticsearch unavailable (READ_MODEL_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Elasticsearch unavailable, or a stored document in the window is corrupt (READ_MODEL_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /v1/logs/stats:
     get:
       summary: Aggregated statistics (FR-07)
@@ -228,6 +228,7 @@ paths:
         '200': { description: Republished, content: { application/json: { schema: { $ref: '#/components/schemas/ReindexResult' } } } }
         '400': { description: 'Invalid date, or a day that is still open (INVALID_COMMAND); malformed JSON (INVALID_JSON)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Missing or invalid API key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: 'Body above 5 MiB (PAYLOAD_TOO_LARGE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: 'Content type other than application/json (UNSUPPORTED_MEDIA_TYPE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Archive, pipeline or Elasticsearch unavailable (ARCHIVE_UNAVAILABLE, PIPELINE_UNAVAILABLE, READ_MODEL_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /health/live:

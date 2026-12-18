@@ -109,6 +109,7 @@ flowchart LR
 - Elasticsearch unavailable → `503 READ_MODEL_UNAVAILABLE` (same for FR-07). Any other unexpected failure → `500 INTERNAL`, with no internal detail in the body.
 - A stored document that is not a valid canonical document (missing or malformed required field) is treated as a read-model
   failure: the search answers `503 READ_MODEL_UNAVAILABLE` and the cause is logged, rather than returning a half-decoded item.
+  The remedy is to reindex the day the document was received on (FR-08), which replaces it with the archived line.
 
 ### FR-07 — Statistics
 - `GET /v1/logs/stats?from&to&interval&source` → `{ total, errorRate, byLevel, bySource[], histogram[] }`.
@@ -149,7 +150,8 @@ flowchart LR
   - **MongoDB JSON:** `s` (`D*`→debug, `I`→info, `W`→warn, `E`→error, `F`→fatal), `msg`, `t.$date`.
   - **PostgreSQL text:** `LOG:`→info, `WARNING:`→warn, `ERROR:`→error, `FATAL:`/`PANIC:`→fatal.
   - **Other text:** a word ending in `error`/`errors`/`errored`, `exception`/`exceptions`, or `fail`/`fails`/`failed`/`failing`/`failure`/`failures`
-    (case-insensitive, so `TypeError` and `NullPointerException` count, `errorless` and `failsafe` do not) → error, the word `warn`/`warning` → warn,
+    (case-insensitive, so `TypeError` and `NullPointerException` count, `errorless` and `failsafe` do not; since `_` is a word character,
+    snake_case keys such as `error_code=` and prefixes such as `ErrorBoundary` do not count either) → error, the word `warn`/`warning` → warn,
     otherwise info. Unmarked stderr defaults to warn.
   - In all cases, the Docker timestamp is used when the line does not carry one.
 - Delivery: a batch is sent to `POST /v1/logs` with `x-api-key` immediately only when it is full (500 entries or the byte limit). Partial batches are sent by the 1 s timer.
@@ -157,7 +159,7 @@ flowchart LR
   Individually rejected entries (`rejected[]`) are counted and logged. A `202` whose body is unreadable or has no `rejected[]` counts as fully accepted.
 - Empty lines are ignored. The message is capped at 32768 characters in the shipper, never splitting a surrogate pair (the exact byte limit remains enforced by the API, FR-02). A line still without a newline after 32768 characters is emitted as is, so the line buffer stays bounded. When a stream ends, its last line is emitted even without a trailing newline.
 - Batches stay below 4 MiB serialized (NFR-07). While the aggregator is down, the buffer holds at most 50 000 entries (`MAX_PENDING`, the batch in flight
-  included; it must be at least `BATCH_MAX_ENTRIES`), drops the oldest, and logs the count.
+  included; it must be at least twice `BATCH_MAX_ENTRIES`, so a full batch in flight never forces drops), drops the oldest, and logs the count.
 - Shutdown: the shipper gives every pending batch one final delivery attempt within an 8 s deadline and logs the count of undelivered entries.
 - Resume: containers that already exist when the shipper starts are read from the shipper's start time. New containers are read from the beginning. On reconnect, reading resumes from the last second seen (lines from that second may be duplicated).
   A stopped container keeps its resume point and is not followed until it runs again; the resume point of a removed container is discarded.

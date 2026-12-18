@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { type Logger, pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 import { aLogEntry } from '../../../test/builders/log-entry.builder.js';
 import { assertMatchesSchema } from '../../../test/contract/openapi.js';
@@ -23,7 +24,7 @@ const AUTH = { 'x-api-key': KEY };
 const NOW = new Date('2026-12-16T12:00:00.000Z');
 const apps: FastifyInstance[] = [];
 
-function setup(options: { ready?: boolean; search?: SearchLogsHandler } = {}) {
+function setup(options: { ready?: boolean; search?: SearchLogsHandler; logger?: Logger } = {}) {
   const archive = new InMemoryLogArchive();
   const pipeline = new InMemoryLogPipeline();
   const readModel = new StubLogReadModel();
@@ -36,6 +37,7 @@ function setup(options: { ready?: boolean; search?: SearchLogsHandler } = {}) {
     stats: new GetLogStatsHandler({ readModel, clock }),
     readiness: async () => options.ready ?? true,
     apiKeys: [KEY],
+    ...(options.logger ? { logger: options.logger } : {}),
   });
   apps.push(app);
   return { app, archive, pipeline, readModel, index };
@@ -172,6 +174,17 @@ describe('client errors raised by Fastify', () => {
   it('[NFR-07] maps a body above the limit to 413 PAYLOAD_TOO_LARGE without the Fastify code', async () => {
     const res = await post({ 'content-type': 'application/json' }, JSON.stringify({ entries: [{ ...entry, message: 'x'.repeat(BODY_LIMIT_BYTES) }] }));
     expect(res.json()).toEqual({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'request body exceeds 5 MiB' } });
+  });
+
+  it('[NFR-05] logs the original client error for operators while the client gets only the stable code', async () => {
+    const lines: Record<string, unknown>[] = [];
+    const logger = pino({ level: 'info' }, { write: (line: string) => void lines.push(JSON.parse(line)) });
+    const { app } = setup({ logger });
+    const res = await app.inject({ method: 'POST', url: '/v1/logs', headers: { ...AUTH, 'content-type': 'application/json' }, payload: '{"entries": [' });
+    expect(res.json().error.code).toBe('INVALID_JSON');
+    expect(lines).toContainEqual(
+      expect.objectContaining({ msg: 'client error', code: 'INVALID_JSON', err: expect.objectContaining({ code: 'FST_ERR_CTP_INVALID_JSON_BODY' }) }),
+    );
   });
 
   it('[NFR-05] answers any other 4xx with a generic code derived from the status and never the raw message', async () => {

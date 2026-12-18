@@ -110,10 +110,10 @@ Entries are sent in batches of up to 500 (or just under 4 MiB), at most 1 s afte
 | `AGGREGATOR_URL`, `AGGREGATOR_API_KEY` | required | API base URL and key (at least 16 characters) |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine socket |
 | `POLL_INTERVAL_MS` | `5000` | How often new labeled containers are discovered |
-| `BATCH_MAX_ENTRIES`, `FLUSH_INTERVAL_MS`, `MAX_PENDING` | `500`, `1000`, `50000` | Batch size (max 1000), flush interval, buffer cap (counts the batch in flight; at least `BATCH_MAX_ENTRIES`) |
+| `BATCH_MAX_ENTRIES`, `FLUSH_INTERVAL_MS`, `MAX_PENDING` | `500`, `1000`, `50000` | Batch size (max 1000), flush interval, buffer cap (counts the batch in flight; at least 2 × `BATCH_MAX_ENTRIES`) |
 | `LOG_LEVEL` | `info` | Shipper's own log level |
 
-**Security.** Access to the Docker socket is root-equivalent on the host. The `:ro` flag in `docker-compose.yml` only makes the socket file read-only; it does not restrict the Docker API, so a compromised shipper could start privileged containers. The shipper container runs as root because the socket's group id differs from host to host, but with every Linux capability dropped (`cap_drop: [ALL]`) and a read-only root filesystem. Where your kernel allows it, also add `security_opt: ['no-new-privileges:true']`; it is not set by default because on some current kernels it makes every exec in the container fail. That limits what a compromise can do inside the container; it does not limit the Docker API. In production, put a read-only Docker socket proxy in front of it, allowing only `GET /containers/json` and `GET /containers/{id}/logs`.
+**Security.** Access to the Docker socket is root-equivalent on the host. The `:ro` flag in `docker-compose.yml` only makes the socket file read-only; it does not restrict the Docker API, so a compromised shipper could start privileged containers. The shipper container runs as root because the socket's group id differs from host to host, but with every Linux capability dropped (`cap_drop: [ALL]`) and a read-only root filesystem. Where your kernel allows it, also add `security_opt: ['no-new-privileges:true']`; it is not set by default because on at least one host (Linux 7.0) it was seen to make every exec in the container fail with `operation not permitted`. That limits what a compromise can do inside the container; it does not limit the Docker API. In production, put a read-only Docker socket proxy in front of it, allowing only `GET /containers/json` and `GET /containers/{id}/logs`.
 
 **Known limitations**
 

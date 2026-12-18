@@ -93,6 +93,9 @@ describe('parseLine', () => {
     ['failsafe mode enabled', 'stdout', 'info'],
     ['errorless run completed', 'stdout', 'info'],
     ['retrying with exceptional care', 'stdout', 'info'],
+    // Documented limits of the heuristic: `_` is a word character, so snake_case keys do not end a word.
+    ['request done error_code=0 failure_count=0', 'stdout', 'info'],
+    ['rendering ErrorBoundary fallback', 'stdout', 'info'],
   ] as const)('[FR-11] classifies plain text "%s" on %s as %s', (line, stream, level) => {
     expect(parseLine(line, ctx(api, stream))?.level).toBe(level);
   });
