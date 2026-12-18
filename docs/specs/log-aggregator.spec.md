@@ -91,6 +91,7 @@ flowchart LR
 
 ### FR-03 — Partial rejection
 - Invalid entries do not block valid ones. `rejected[]` contains `{ index, errors: [{ field, code, message }] }`, where `index` is the position in the original batch.
+- An entry that is not a JSON object (`null`, a number, a string, an array) is rejected on its own with `{ field: "", code: "INVALID_ENTRY" }`; the rest of the batch is still processed.
 
 ### FR-04 — Durable archiving before acknowledgment
 - Accepted entries are written to object storage **before** the `202`, as gzipped NDJSON at `logs/dt=YYYY-MM-DD/source=<name>/<iso>-<uuid>.ndjson.gz` (date of `receivedAt`, in UTC).

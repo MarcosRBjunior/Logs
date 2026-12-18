@@ -46,6 +46,19 @@ describe('IngestLogsHandler', () => {
     expect(archive.entries.map((e) => e.toProps().message)).toEqual(['a', 'c']);
   });
 
+  it.each<[string, unknown]>([
+    ['null', null],
+    ['a number', 42],
+    ['a string', 'GET / 200'],
+    ['an array', [valid()]],
+  ])('[FR-03] rejects an entry that is %s on its own without failing the batch', async (_label, bad) => {
+    const { handler, archive } = setup();
+    const result = await handler.execute({ entries: [valid('a'), bad] });
+    expect(result.accepted).toBe(1);
+    expect(result.rejected).toEqual([{ index: 1, errors: [expect.objectContaining({ field: '', code: 'INVALID_ENTRY' })] }]);
+    expect(archive.entries).toHaveLength(1);
+  });
+
   it('[FR-04] archives before publishing to the pipeline', async () => {
     const { handler, calls } = setup();
     const result = await handler.execute({ entries: [valid()] });

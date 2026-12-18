@@ -106,6 +106,17 @@ describe('POST /v1/logs', () => {
     assertMatchesSchema('Error', malformed.json());
   });
 
+  it('[FR-03] rejects non-object entries individually and accepts the rest of the batch', async () => {
+    const { app, archive } = setup();
+    const res = await app.inject({ method: 'POST', url: '/v1/logs', headers: AUTH, payload: { entries: [entry, null, 42] } });
+    expect(res.statusCode).toBe(202);
+    assertMatchesSchema('IngestResult', res.json());
+    expect(res.json()).toMatchObject({ accepted: 1, indexing: 'queued' });
+    expect(res.json().rejected.map((r: { index: number }) => r.index)).toEqual([1, 2]);
+    expect(res.json().rejected[0].errors[0].code).toBe('INVALID_ENTRY');
+    expect(archive.entries).toHaveLength(1);
+  });
+
   it('[FR-04] answers 503 when the archive is unavailable', async () => {
     const { app, archive } = setup();
     archive.failWith = new Error('s3 down');

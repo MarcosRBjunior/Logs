@@ -51,6 +51,9 @@ components:
         entries:
           type: array
           maxItems: 1000
+          description: >-
+            Each item should be a RawLogInput object. An item that is not an object (null, a number, a string, an array)
+            does not fail the request: it is reported in `rejected[]` with code `INVALID_ENTRY` and an empty `field`.
           items: { $ref: '#/components/schemas/RawLogInput' }
     IngestResult:
       type: object

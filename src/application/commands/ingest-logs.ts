@@ -8,7 +8,8 @@ import type { AppLogger, Clock, IdGenerator } from '../ports/system.js';
 export const MAX_BATCH_SIZE = 1000;
 
 export interface IngestLogsCommand {
-  readonly entries: readonly RawLogInput[];
+  /** Untrusted input: any element may be a non-object, which is rejected on its own (FR-03). */
+  readonly entries: readonly unknown[];
 }
 
 export interface RejectedEntry {
@@ -43,6 +44,10 @@ export class IngestLogsHandler {
     const accepted: LogEntry[] = [];
     const rejected: RejectedEntry[] = [];
     command.entries.forEach((raw, index) => {
+      if (!isPlainObject(raw)) {
+        rejected.push({ index, errors: [{ field: '', code: 'INVALID_ENTRY', message: 'each entry must be a JSON object' }] });
+        return;
+      }
       const result = LogEntry.create(raw, { id: this.deps.ids.next(), now });
       if (result.ok) accepted.push(result.value);
       else rejected.push({ index, errors: result.error });
@@ -64,4 +69,8 @@ export class IngestLogsHandler {
       return { accepted: accepted.length, rejected, indexing: 'deferred' };
     }
   }
+}
+
+function isPlainObject(value: unknown): value is RawLogInput {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
