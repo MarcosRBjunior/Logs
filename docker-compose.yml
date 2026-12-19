@@ -36,7 +36,8 @@ services:
     depends_on:
       elasticsearch: { condition: service_healthy }
     healthcheck:
-      test: ['CMD-SHELL', 'curl -fs http://localhost:9600 || exit 1']
+      # Ready means the tcp input accepts connections: that is the only thing the API depends on.
+      test: ['CMD-SHELL', 'bash -c "</dev/tcp/127.0.0.1/5000" || exit 1']
       interval: 10s
       retries: 30
 
