@@ -152,7 +152,7 @@ services:
     restart: unless-stopped
     # SECURITY: access to the Docker socket is root-equivalent on the host. The `:ro` flag below only makes the
     # socket file read-only; it does not restrict the Docker API, which can still start privileged containers.
-    # In production, put a read-only Docker socket proxy in front (allow only GET /containers/json and /containers/*/logs).
+    # docker-compose.prod.yml puts a read-only filter in front (only GET /containers/json and /containers/*/logs).
     user: root # needs access to the Docker socket, whose group id differs from host to host
     # Root inside the container, but without capabilities or a writable filesystem: reading the socket only needs
     # its owner (root) permission bits, and the shipper writes nothing to disk. `no-new-privileges` is left out on

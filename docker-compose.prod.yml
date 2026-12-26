@@ -1,0 +1,149 @@
+# Single-host production overlay. Always applied on top of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# ./scripts/prod-env.sh writes a .env that holds the secrets and sets COMPOSE_FILE, so on the server
+# a plain `docker compose up -d --build` already uses both files.
+#
+# Only Caddy (80/443) is published to the network. The API and Kibana also listen on the host's loopback,
+# for use through an SSH tunnel.
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: '3' }
+
+x-minio-client: &minio-client
+  environment:
+    - MC_HOST_local=http://${MINIO_ROOT_USER:?}:${MINIO_ROOT_PASSWORD:?}@minio:9000
+
+services:
+  caddy:
+    <<: *service
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment:
+      - DOMAIN=${DOMAIN:?}
+    ports: ['80:80', '443:443', '443:443/udp']
+    volumes:
+      - './infra/prod/Caddyfile:/etc/caddy/Caddyfile:ro'
+      - 'caddydata:/data' # certificates and ACME account
+      - 'caddyconfig:/config'
+    networks: [edge]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    mem_limit: 256m
+    depends_on:
+      app: { condition: service_started }
+
+  elasticsearch:
+    <<: *service
+    environment:
+      # Authentication is on. HTTP stays plain because it never leaves this host's private Compose network.
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:?}
+      - ES_JAVA_OPTS=-Xms${ES_HEAP:-2g} -Xmx${ES_HEAP:-2g}
+    ports: !reset []
+    mem_limit: 4g
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fs -u "elastic:$$ELASTIC_PASSWORD" "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s" || exit 1']
+
+  # Creates the least-privilege users below on every `up`; idempotent, so it also applies rotated passwords.
+  elasticsearch-setup:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    entrypoint: ['bash', '/setup.sh']
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:?}
+      - KIBANA_SYSTEM_PASSWORD=${KIBANA_SYSTEM_PASSWORD:?}
+      - ES_APP_PASSWORD=${ES_APP_PASSWORD:?}
+      - ES_LOGSTASH_PASSWORD=${ES_LOGSTASH_PASSWORD:?}
+      - KIBANA_PASSWORD=${KIBANA_PASSWORD:?}
+    volumes: ['./infra/prod/elasticsearch-setup.sh:/setup.sh:ro']
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+    restart: 'no'
+
+  logstash:
+    <<: *service
+    environment:
+      - ES_HOSTS=http://log_aggregator_logstash:${ES_LOGSTASH_PASSWORD:?}@elasticsearch:9200
+      - LS_JAVA_OPTS=-Xms512m -Xmx512m
+    mem_limit: 1536m
+    depends_on:
+      elasticsearch-setup: { condition: service_completed_successfully }
+
+  kibana:
+    <<: *service
+    environment:
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${KIBANA_SYSTEM_PASSWORD:?}
+      # Fixed keys: without them every restart signs users out and makes stored secrets unreadable.
+      - XPACK_SECURITY_ENCRYPTIONKEY=${KIBANA_SECURITY_KEY:?}
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KIBANA_SAVED_OBJECTS_KEY:?}
+      - TELEMETRY_OPTIN=false
+    mem_limit: 2g
+    depends_on:
+      elasticsearch-setup: { condition: service_completed_successfully }
+
+  minio:
+    <<: *service
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:?}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:?}
+    ports: !reset []
+    mem_limit: 1g
+
+  minio-init-bucket: *minio-client
+  minio-init-versioning: *minio-client
+  minio-init-lifecycle-seed: *minio-client
+  minio-init-lifecycle-reset: *minio-client
+  minio-init: *minio-client
+
+  app:
+    <<: *service
+    environment:
+      - API_KEYS=${API_KEYS:?}
+      - ELASTICSEARCH_URL=http://log_aggregator_app:${ES_APP_PASSWORD:?}@elasticsearch:9200
+      - AWS_ACCESS_KEY_ID=${MINIO_ROOT_USER:?}
+      - AWS_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD:?}
+      - HOT_RETENTION_DAYS=${HOT_RETENTION_DAYS:-30}
+    networks: [default, edge]
+    mem_limit: 512m
+    depends_on:
+      elasticsearch-setup: { condition: service_completed_successfully }
+
+  # The only container that mounts the Docker socket. It has no network: the shipper reaches it through a socket
+  # in a shared volume, and it forwards nothing but the two read-only calls the shipper makes.
+  docker-proxy:
+    <<: *service
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    command: ['caddy', 'run', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile']
+    volumes:
+      - './infra/prod/docker-proxy.Caddyfile:/etc/caddy/Caddyfile:ro'
+      - '/var/run/docker.sock:/var/run/docker.sock:ro'
+      - 'dockerproxy:/run/docker-proxy'
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE] # the image's binary carries this file capability and does not start without it
+    read_only: true
+    tmpfs: ['/data', '/config']
+    mem_limit: 128m
+
+  shipper:
+    <<: *service
+    user: node
+    environment:
+      - AGGREGATOR_API_KEY=${SHIPPER_API_KEY:?}
+      - DOCKER_SOCKET=/run/docker-proxy/docker.sock
+    volumes: !override ['dockerproxy:/run/docker-proxy:ro']
+    mem_limit: 256m
+    depends_on:
+      docker-proxy: { condition: service_started }
+
+networks:
+  edge:
+
+volumes:
+  caddydata:
+  caddyconfig:
+  dockerproxy:
