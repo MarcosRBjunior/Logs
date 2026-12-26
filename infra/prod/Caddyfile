@@ -1,0 +1,25 @@
+# Public entry point. Certificates for {$DOMAIN} are issued and renewed automatically.
+{
+	admin off
+}
+
+{$DOMAIN} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+
+	# Reindexing deletes and rebuilds a whole day, so it is only available on the host's loopback.
+	@public {
+		path /health/live /health/ready /v1/*
+		not path /v1/admin /v1/admin/*
+	}
+	handle @public {
+		reverse_proxy app:3000
+	}
+	handle {
+		respond 404
+	}
+}

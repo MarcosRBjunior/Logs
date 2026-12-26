@@ -1,0 +1,23 @@
+# Read-only filter in front of the Docker socket: list containers and read their logs, nothing else.
+# Inspect stays closed on purpose, because it returns the environment (secrets) of every container.
+{
+	admin off
+	auto_https off
+}
+
+http:// {
+	bind unix//run/docker-proxy/docker.sock|0666
+
+	@allowed {
+		method GET
+		path_regexp ^/containers/(json|[0-9a-f]+/logs)$
+	}
+	handle @allowed {
+		reverse_proxy unix//var/run/docker.sock {
+			flush_interval -1
+		}
+	}
+	handle {
+		respond 403
+	}
+}
