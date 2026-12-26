@@ -113,7 +113,7 @@ Entries are sent in batches of up to 500 (or just under 4 MiB), at most 1 s afte
 | `BATCH_MAX_ENTRIES`, `FLUSH_INTERVAL_MS`, `MAX_PENDING` | `500`, `1000`, `50000` | Batch size (max 1000), flush interval, buffer cap (counts the batch in flight; at least 2 × `BATCH_MAX_ENTRIES`) |
 | `LOG_LEVEL` | `info` | Shipper's own log level |
 
-**Security.** Access to the Docker socket is root-equivalent on the host. The `:ro` flag in `docker-compose.yml` only makes the socket file read-only; it does not restrict the Docker API, so a compromised shipper could start privileged containers. The shipper container runs as root because the socket's group id differs from host to host, but with every Linux capability dropped (`cap_drop: [ALL]`) and a read-only root filesystem. Where your kernel allows it, also add `security_opt: ['no-new-privileges:true']`; it is not set by default because on at least one host (Linux 7.0) it was seen to make every exec in the container fail with `operation not permitted`. That limits what a compromise can do inside the container; it does not limit the Docker API. In production, put a read-only Docker socket proxy in front of it, allowing only `GET /containers/json` and `GET /containers/{id}/logs`.
+**Security.** Access to the Docker socket is root-equivalent on the host. The `:ro` flag in `docker-compose.yml` only makes the socket file read-only; it does not restrict the Docker API, so a compromised shipper could start privileged containers. The shipper container runs as root because the socket's group id differs from host to host, but with every Linux capability dropped (`cap_drop: [ALL]`) and a read-only root filesystem. Where your kernel allows it, also add `security_opt: ['no-new-privileges:true']`; it is not set by default because on at least one host (Linux 7.0) it was seen to make every exec in the container fail with `operation not permitted`. That limits what a compromise can do inside the container; it does not limit the Docker API. The production overlay puts a filter in front of it that allows only `GET /containers/json` and `GET /containers/{id}/logs`.
 
 **Known limitations**
 
@@ -151,6 +151,39 @@ FinanceIA reads an optional language-model API key from the environment; without
 Mapp's dataset is filled by a sync job that is not run here, so its data routes answer with server errors and log them.
 Each source container has a `mem_limit` (64 to 384 MB) so the eleven containers fit next to the aggregator; on a machine with little memory, start the main stack without Kibana (`docker compose up -d --build app shipper`).
 Stop the sources with `docker compose -f sources/docker-compose.yml down -v`.
+
+## Production on a single host
+
+`docker-compose.prod.yml` is an overlay for one Linux VM with Docker, amd64 or arm64 (for example an Oracle Cloud Ampere A1 with 2 OCPUs and 12 GB). Compared with the development stack:
+
+- **HTTPS**: Caddy is the only service published to the network (80/443). It issues and renews the certificate, and exposes only `/health/*` and `/v1/*`, without `/v1/admin`.
+- **Authentication**: Elasticsearch requires a login, and the API, Logstash and Kibana each use their own limited user. No default password is left.
+- **Docker socket**: the shipper runs unprivileged and talks to a filter that allows only listing containers and reading their logs.
+- **Always on**: services restart after a crash or a reboot, and have memory limits and rotated container logs.
+
+Requirements: Docker with Compose v2.24.4 or newer, a domain whose DNS points to the VM, and inbound TCP 80 and 443 open (on Oracle Cloud, in the subnet's security list; keep every other port closed except SSH).
+
+```bash
+git clone https://github.com/MarcosRBjunior/Logs.git && cd Logs
+./scripts/prod-env.sh logs.example.com   # writes .env with random secrets; keep a copy outside the VM
+docker compose up -d --build             # .env sets COMPOSE_FILE, so both files are used
+./scripts/prod-smoke.sh                  # checks HTTPS, authentication, exposure and the shipper
+(set -a; source .env; ./scripts/kibana-setup.sh)
+```
+
+Clients call `https://<domain>/v1/...` with the first key of `API_KEYS`. Kibana and the admin route stay on the VM's loopback; open them through an SSH tunnel and sign in to Kibana as `logs` with `KIBANA_PASSWORD`:
+
+```bash
+ssh -L 5601:127.0.0.1:5601 -L 3000:127.0.0.1:3000 <user>@<vm>   # then http://localhost:5601
+```
+
+Everything lives on one disk, so copy the archive elsewhere regularly. It is enough to rebuild the index, one day at a time, with the reindex route. From another machine:
+
+```bash
+ssh <user>@<vm> 'docker run --rm -v log-aggregator_miniodata:/data:ro node:22-alpine tar czf - -C /data .' > logs-archive.tgz
+```
+
+Traffic between the containers is plain HTTP on the host's private Compose network. Running the services on several hosts would require TLS between them.
 
 ## Retention (NFR-03)
 
